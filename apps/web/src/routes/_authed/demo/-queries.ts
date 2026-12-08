@@ -1,18 +1,11 @@
-import { queryOptions } from "@tanstack/react-query";
-import * as Effect from "effect/Effect";
-import { getAppClient } from "../../../http-client";
+import { contractKey, contractQuery } from "../../../client/contract";
 
-export const notesQueryKey = ["notes"] as const;
+/** Every query in the notes group: mutations invalidate this prefix. */
+export const notesQueryKey = contractKey("notes");
 
-export const notesQueryOptions = () =>
-  queryOptions({
-    queryKey: notesQueryKey,
-    queryFn: async () => {
-      const client = await getAppClient();
-      const page = await Effect.runPromise(client.notes.listNotes());
-      // HttpApiClient decodes rows into NoteView class instances; SSR
-      // dehydration (seroval) serializes plain data only, so strip prototypes.
-      return { notes: page.notes.map((note) => ({ ...note })) };
-    },
-    retry: false,
-  });
+/**
+ * `data` is `Result<{ notes }, Unauthorized | ValidationError>`. The cache
+ * holds JSON, so SSR dehydration needs no prototype stripping: `select`
+ * decodes the rows back into `NoteView` instances on the client.
+ */
+export const notesQueryOptions = () => contractQuery("notes", "listNotes");

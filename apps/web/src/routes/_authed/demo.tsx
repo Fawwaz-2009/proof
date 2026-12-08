@@ -1,5 +1,8 @@
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
+import * as Match from "effect/Match";
+import * as Result from "effect/Result";
+import type { ContractFailure } from "../../client/contract";
 import { DeleteNoteButton } from "./demo/-components/delete-note-button";
 import { NoteForm } from "./demo/-components/note-form";
 import { notesQueryOptions } from "./demo/-queries";
@@ -11,6 +14,8 @@ export const Route = createFileRoute("/_authed/demo")({
   // is its replacement: use cached data when present, fetch when missing.)
   loader: ({ context }) => context.queryClient.query({ ...notesQueryOptions(), staleTime: "static" }),
   component: Demo,
+  // Only the unexpected lands here now (transport, decoding, defects): what the
+  // contract declares arrives as data and renders in NotesRefused below.
   errorComponent: DemoError,
 });
 
@@ -21,6 +26,8 @@ export const Route = createFileRoute("/_authed/demo")({
 // (and its destroy mutation) is delete-note-button.
 function Demo() {
   const { data } = useSuspenseQuery(notesQueryOptions());
+  if (Result.isFailure(data)) return <NotesRefused error={data.failure} />;
+  const { notes } = data.success;
 
   return (
     <main className="mx-auto max-w-2xl px-6 py-12">
@@ -31,10 +38,10 @@ function Demo() {
 
       <NoteForm />
 
-      {data.notes.length === 0 ? <p className="mt-6 text-sm text-zinc-500 dark:text-zinc-500">No notes yet. Add the first one above.</p> : null}
+      {notes.length === 0 ? <p className="mt-6 text-sm text-zinc-500 dark:text-zinc-500">No notes yet. Add the first one above.</p> : null}
 
       <ul className="mt-6 flex flex-col gap-4">
-        {data.notes.map((note) => (
+        {notes.map((note) => (
           <li key={note.id} className="rounded-xl border border-zinc-200 p-5 dark:border-zinc-800">
             <div className="flex items-center justify-between gap-4">
               <strong>{note.title}</strong>
@@ -53,6 +60,30 @@ function Demo() {
           </li>
         ))}
       </ul>
+    </main>
+  );
+}
+
+// Exhaustive by construction: add an error to listNotes (or a middleware) and
+// this stops compiling until the page says something about it.
+function NotesRefused({ error }: { error: ContractFailure<"notes", "listNotes"> }) {
+  const text = Match.valueTags(error, {
+    Unauthorized: () => "Your session ended. Sign in again to see your notes.",
+    ValidationError: (failure) => failure.message,
+  });
+
+  return (
+    <main className="mx-auto max-w-2xl px-6 py-24">
+      <h1 className="text-3xl font-bold tracking-tight">Your notes are out of reach.</h1>
+      <p className="mt-2 text-zinc-600 dark:text-zinc-400">{text}</p>
+      {error._tag === "Unauthorized" ? (
+        <a
+          href="/login"
+          className="mt-6 inline-block rounded-lg border border-zinc-200 px-4 py-2 font-semibold hover:bg-zinc-50 dark:border-zinc-800 dark:hover:bg-zinc-900"
+        >
+          Sign in
+        </a>
+      ) : null}
     </main>
   );
 }
