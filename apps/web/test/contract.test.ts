@@ -72,6 +72,18 @@ describe("contractQuery: listNotes through SSR", () => {
     next = Effect.die(new Error("bug"));
     await expect(new QueryClient().fetchQuery(options)).rejects.toBeDefined();
   });
+
+  test("the /demo loader warms the cache and gives the router nothing to serialize", async () => {
+    // SSR serializes loader data with seroval, and query() applies `select`:
+    // returning it would put NoteView instances there, drop the router state
+    // from the HTML, and blank the page on hydration.
+    next = Effect.succeed({ notes: [note] });
+    const { Route } = await import("../src/routes/_authed/demo.tsx");
+    const queryClient = new QueryClient();
+    const loaderData = await Route.options.loader?.({ context: { queryClient } } as never);
+    expect(loaderData).toBeUndefined();
+    expect(queryClient.getQueryData(options.queryKey)).toEqual({ _tag: "Success", success: { notes: [{ ...note }] } });
+  });
 });
 
 describe("contractMutation: destroyNote", () => {

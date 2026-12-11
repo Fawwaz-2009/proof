@@ -12,7 +12,12 @@ export const Route = createFileRoute("/_authed/demo")({
   // the result dehydrates into the HTML, so useSuspenseQuery never refetches.
   // (ensureQueryData is deprecated in query-core 5.102; query + staleTime 'static'
   // is its replacement: use cached data when present, fetch when missing.)
-  loader: ({ context }) => context.queryClient.query({ ...notesQueryOptions(), staleTime: "static" }),
+  // The loader warms the cache and returns nothing. query() applies `select`, so
+  // its value holds NoteView instances, and SSR cannot serialize those as loader
+  // data: the router state would drop out of the HTML and hydration would fail.
+  loader: async ({ context }) => {
+    await context.queryClient.query({ ...notesQueryOptions(), staleTime: "static" });
+  },
   component: Demo,
   // Only the unexpected lands here now (transport, decoding, defects): what the
   // contract declares arrives as data and renders in NotesRefused below.

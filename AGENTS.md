@@ -288,6 +288,11 @@ never through `Effect.runPromise` on the typed client inside a component:
   `select` decodes it, so rows and errors cross SSR as class instances.
   Never strip prototypes by hand. Verified by
   `apps/web/test/contract.test.ts` (bun test).
+- Route loaders warm the cache and return nothing:
+  `await queryClient.query(...)`, never `return`. `query()` applies
+  `select`, so its value holds class instances, and SSR cannot serialize
+  those as loader data. The page renders on the server, then hydration
+  fails and it goes blank.
 - A mutation's `onSuccess` also runs for declared failures: check
   `Result.isSuccess` before resetting a form or invalidating.
 
