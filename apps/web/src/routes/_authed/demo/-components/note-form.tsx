@@ -2,7 +2,8 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { standardSchemaResolver } from "@hookform/resolvers/standard-schema";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
-import * as Effect from "effect/Effect";
+import * as Match from "effect/Match";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { MaxImageBytes } from "@app/backend/contract";
 import { Button } from "@/components/ui/button";
@@ -10,7 +11,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { getAppClient, mutationErrorMessage } from "../../../../http-client";
+import { contractMutation, type ContractFailure } from "../../../../client/contract";
 import { notesQueryKey } from "../-queries";
 
 // Validation placement: the same Schema library that types the wire contract
@@ -33,6 +34,14 @@ type NoteFormValues = typeof noteFormSchema.Type;
 
 type Status = { kind: "ok" | "error"; text: string };
 
+// createNote declares no errors of its own: these two come from the group's
+// middlewares (Authenticated, SchemaErrorHandler), and the type knows it.
+const failureText = (error: ContractFailure<"notes", "createNote">) =>
+  Match.valueTags(error, {
+    Unauthorized: () => "Your session ended. Sign in again to save notes.",
+    ValidationError: (failure) => failure.message,
+  });
+
 export function NoteForm() {
   const queryClient = useQueryClient();
   const form = useForm<NoteFormValues>({
@@ -43,18 +52,10 @@ export function NoteForm() {
   const [imageError, setImageError] = useState<string>();
 
   const createNote = useMutation({
-    mutationFn: async (input: NoteFormValues & { image?: File }) => {
-      const client = await getAppClient();
-      // The multipart payload rides to the typed client as FormData: the
-      // contract marks the payload as multipart, so the client encodes it.
-      const formData = new FormData();
-      formData.append("title", input.title.trim());
-      formData.append("body", input.body);
-      if (input.image) formData.append("image", input.image);
-      return Effect.runPromise(client.notes.createNote({ payload: formData }));
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: notesQueryKey });
+    ...contractMutation("notes", "createNote"),
+    onSuccess: (result) => {
+      if (Result.isFailure(result)) return;
+      void queryClient.invalidateQueries({ queryKey: notesQueryKey });
       form.reset();
       setImage(undefined);
     },
@@ -62,11 +63,15 @@ export function NoteForm() {
 
   // Server feedback derives from the mutation state: no hand-rolled status
   // to keep in sync, and a pending retry clears the old message for free.
-  const status: Status | undefined = createNote.isSuccess
-    ? { kind: "ok", text: "Note added." }
-    : createNote.isError
-      ? { kind: "error", text: mutationErrorMessage(createNote.error, "Could not create the note.") }
-      : undefined;
+  // `data` is the contract's answer; `isError` is only the unexpected.
+  const outcome = createNote.data;
+  const status: Status | undefined = createNote.isError
+    ? { kind: "error", text: "Could not create the note." }
+    : outcome === undefined
+      ? undefined
+      : Result.isSuccess(outcome)
+        ? { kind: "ok", text: "Note added." }
+        : { kind: "error", text: failureText(outcome.failure) };
 
   const submit = (values: NoteFormValues) => {
     // Client-side guard is instant UX feedback; the server's multipart
@@ -76,7 +81,13 @@ export function NoteForm() {
       return;
     }
     setImageError(undefined);
-    createNote.mutate({ ...values, image });
+    // The multipart payload rides to the typed client as FormData: the
+    // contract marks the payload as multipart, so the client encodes it.
+    const payload = new FormData();
+    payload.append("title", values.title.trim());
+    payload.append("body", values.body);
+    if (image) payload.append("image", image);
+    createNote.mutate({ payload });
   };
 
   return (

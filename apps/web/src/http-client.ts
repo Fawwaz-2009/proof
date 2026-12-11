@@ -3,7 +3,7 @@ import type * as HttpApi from "effect/http-api/HttpApi";
 import { HttpApiClient } from "effect/http-api";
 import * as Effect from "effect/Effect";
 import { createIsomorphicFn } from "@tanstack/react-start";
-import { AppApi, ValidationError } from "@app/backend/contract";
+import { AppApi } from "@app/backend/contract";
 
 type Groups = typeof AppApi extends HttpApi.HttpApi<infer _Id, infer Groups> ? Groups : never;
 
@@ -33,11 +33,3 @@ export const getAppClient = (): Promise<AppClient> => {
 const buildAppClient = createIsomorphicFn()
   .server((): Promise<AppClient> => import("./server/backend-client.server").then((server) => Effect.runPromise(server.AppClient)))
   .client((): Promise<AppClient> => Effect.runPromise(HttpApiClient.make(AppApi).pipe(Effect.provide(FetchHttpClient.layer))));
-
-/**
- * Toast/copy text for a failed mutation. `error` is the mutation's decoded
- * error instance: the server-authored `ValidationError` message wins,
- * anything else (defects like the oversize-upload 413, transport failures)
- * gets the caller's fallback.
- */
-export const mutationErrorMessage = (error: unknown, fallback: string): string => (error instanceof ValidationError ? error.message : fallback);

@@ -268,9 +268,33 @@ address committed to the source tree.
 One pattern, no drift: every form is react-hook-form + an Effect Schema
 (Standard Schema resolver) + TanStack Query useMutation; field errors
 render under their input, server errors in one alert. The only per-form
-difference is the client a mutation calls: the contract-derived client
-for `/api/*` (see `apps/web/src/http-client.ts`), better-auth's client
-for `/api/auth/*` (see `apps/web/src/routes/login`).
+difference is the client a mutation calls: the contract bridge for
+`/api/*` (`contractMutation`, see below), better-auth's client for
+`/api/auth/*` (see `apps/web/src/routes/login`).
+
+## Web data: the contract bridge
+
+Every read and write against `/api/*` goes through
+`apps/web/src/client/contract.ts` (`contractQuery`, `contractMutation`),
+never through `Effect.runPromise` on the typed client inside a component:
+
+- `data` is a `Result`: the endpoint's success, or a failure the contract
+  declares (the endpoint's own errors plus its middlewares'). Match the
+  failure with `Match.valueTags`, so a new contract error fails the build
+  until every screen says something about it.
+- `isError` and route `errorComponent`s mean the unexpected only:
+  transport, decoding, defects. Declared failures never retry.
+- The query cache holds JSON from a codec derived from the endpoint, and
+  `select` decodes it, so rows and errors cross SSR as class instances.
+  Never strip prototypes by hand. Verified by
+  `apps/web/test/contract.test.ts` (bun test).
+- Route loaders warm the cache and return nothing:
+  `await queryClient.query(...)`, never `return`. `query()` applies
+  `select`, so its value holds class instances, and SSR cannot serialize
+  those as loader data. The page renders on the server, then hydration
+  fails and it goes blank.
+- A mutation's `onSuccess` also runs for declared failures: check
+  `Result.isSuccess` before resetting a form or invalidating.
 
 ## Migrations
 
