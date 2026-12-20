@@ -10,7 +10,8 @@
     "./testing": "./test/support/backend.ts"
   },
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json",
+    "db:generate": "drizzle-kit generate --dialect sqlite --schema config/database/schema.ts --out migrations --name"
   },
   "dependencies": {
     "@alchemy.run/better-auth": "2.0.0-beta.83",

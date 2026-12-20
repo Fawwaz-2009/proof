@@ -338,13 +338,14 @@ each with tests. Notes is the exemplar: copy its files, never a new shape.
   (`Flag.withSchema(NoteFields.title)`), calls the typed client, and
   prints through `printResult`: readable text by default, the endpoint's
   success schema as JSON under `--json`. It never prints the key. A new
-  contract error gets its exit code in `apps/cli/src/errors.ts`.
+  contract error fails the CLI's build until it has an exit code in
+  `contractFailures` (`apps/cli/src/errors.ts`).
 
 Files a new resource `x` touches (under `apps/backend` unless noted):
 
 | File                                                    | Change                                                            |
 | ------------------------------------------------------- | ----------------------------------------------------------------- |
-| `config/database/schema.ts` + `migrations/<generated>/` | the table; generate and commit both                               |
+| `config/database/schema.ts` + `migrations/<generated>/` | the table; `bun run db:generate <name>`, then commit both         |
 | `src/contracts/x.ts`, `src/contracts/index.ts`          | annotated endpoints and the group; `.add(XApi)`                   |
 | `src/domain/x.ts`, `src/app.ts`                         | the service; `Layer.provide(XLive)` in `AppRoutesLive`            |
 | `src/views/x.builder.ts`                                | only when the wire shape differs from the row                     |
@@ -353,13 +354,24 @@ Files a new resource `x` touches (under `apps/backend` unless noted):
 | `apps/cli/src/commands/x.ts`, `apps/cli/src/program.ts` | the command group; add it to `withSubcommands`                    |
 | `test/x.test.ts`, `apps/cli/test/x.test.ts`             | the tests below                                                   |
 
-The tests, per resource (`bun run test`; `bun run check` runs it):
+Run `bun run db:generate <name>` before the first `bun run dev`: the dev
+deploy generates a migration itself when the schema is ahead of the
+snapshots, under a random name. Generated migrations are not formatted
+(`.prettierignore`), so `bun run check` passes on them as written.
+
+`test/doors.test.ts` reads the contract and the toolkit and checks, for
+every endpoint and tool at once: a 401 without a credential, the same 401
+for a revoked key (even beside a session), session-only endpoints refusing
+keys, a summary and description on every endpoint, and every tool's title,
+description and hints matching its endpoint. A new resource gets those
+cases without writing them. Its own tests (`bun run test`; `bun run check`
+runs it) are what only it knows:
 
 - HTTP: every endpoint as the owner, with a key and with the session.
 - Owner scoping: user A's key gets a 404 for user B's rows over HTTP,
   MCP and the CLI, and the rows stay untouched.
-- MCP: tools/list carries the annotations and schemas; tools/call returns
-  a success and a declared failure (`isError`).
+- MCP: tools/list carries its schemas; tools/call returns a success and a
+  declared failure (`isError`).
 - CLI: each command against the test backend, as text and as `--json`.
 
 Copy `apps/backend/test/notes.test.ts` and `apps/cli/test/notes.test.ts`.
@@ -369,8 +381,9 @@ files and rate limits: `signIn(email)` returns a user with a session
 cookie, `createAgentKey(backend, user)` mints a key, and `backend.fetch`
 is the whole app. `test/support/mcp.ts` speaks JSON-RPC to it, and
 `makeCli(backend, dir, env)` (`apps/cli/test/support/cli.ts`) runs the
-real command tree against it. `mcp.test.ts` and `cli.test.ts` cover the
-transport and the CLI's own commands; a new resource never edits them.
+real command tree against it. `mcp.test.ts`, `cli.test.ts`,
+`docs.test.ts` and `doors.test.ts` cover the transport, the CLI's own
+commands, the docs and the doors; a new resource never edits them.
 
 Tests never read the environment. CI runs them with the repo secrets in
 its env, so a test that did would pass locally and fail there. The

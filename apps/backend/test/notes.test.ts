@@ -1,16 +1,16 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import * as Context from "effect/Context";
-import { OpenApi } from "effect/http-api";
-import { DestroyNote, ListNotes, MaxImageBytes, MaxTextAndFramingBytes, ShowNote } from "../src/contracts/index.ts";
+import { MaxImageBytes, MaxTextAndFramingBytes } from "../src/contracts/index.ts";
 import { createAgentKey, makeTestBackend, type TestBackend, type TestUser } from "./support/backend.ts";
 import { callTool, rpcResult, statelessRequest } from "./support/mcp.ts";
 
 /**
  * Notes through every door: the exemplar a new resource copies (see
  * AGENTS.md, Agent doors). The HTTP endpoints with a key and with the
- * session, the MCP tools (schemas and annotations from the contract, a
- * success and a declared failure), and owner scoping across both doors.
- * The CLI's notes commands are checked in apps/cli/test/notes.test.ts.
+ * session, the MCP tools (the contract's schemas, a success and a
+ * declared failure), and owner scoping across both doors. What every
+ * endpoint and tool owes (401s, revoked keys, annotations, hints) is
+ * checked once, for all of them, in doors.test.ts. The CLI's notes
+ * commands are checked in apps/cli/test/notes.test.ts.
  */
 
 let backend: TestBackend;
@@ -119,28 +119,15 @@ describe("over HTTP", () => {
     expect(await response.json()).toMatchObject({ _tag: "ValidationError" });
     expect(backend.sqlite.query("SELECT id FROM notes WHERE title = ''").get()).toBeNull();
   });
-
-  test("no credential is a 401", async () => {
-    expect((await backend.fetch("/api/notes")).status).toBe(401);
-  });
 });
 
 describe("over MCP", () => {
-  test("tools/list carries the contract's descriptions, schemas and method hints", async () => {
+  // Titles, descriptions and method hints are checked for every tool in
+  // doors.test.ts; what is the resource's own is its inputs and outputs.
+  test("tools/list carries the contract's schemas", async () => {
     const { result } = await rpcResult(await statelessRequest(backend, adaKey, 1, "tools/list"));
     const tools = Object.fromEntries(result.tools.map((tool: { name: string }) => [tool.name, tool])) as Record<string, any>;
-    expect(Object.keys(tools).sort()).toEqual(["createNote", "destroyNote", "listNotes", "showNote"]);
-
-    // Descriptions and titles are the contract's OpenAPI annotations, verbatim.
-    expect(tools.listNotes.description).toBe(Context.getOrUndefined(ListNotes.annotations, OpenApi.Description));
-    expect(tools.showNote.description).toBe(Context.getOrUndefined(ShowNote.annotations, OpenApi.Description));
-    expect(tools.destroyNote.annotations.title).toBe(Context.getOrUndefined(DestroyNote.annotations, OpenApi.Summary));
-
-    // Hints follow the HTTP method: GET reads, DELETE destroys, POST only adds.
-    expect(tools.listNotes.annotations).toEqual({ title: "List notes", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
-    expect(tools.showNote.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
-    expect(tools.createNote.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: false });
-    expect(tools.destroyNote.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true, idempotentHint: true });
+    expect(Object.keys(tools)).toEqual(expect.arrayContaining(["createNote", "destroyNote", "listNotes", "showNote"]));
 
     expect(tools.showNote.inputSchema).toMatchObject({ type: "object", required: ["id"], properties: { id: { type: "string" } } });
     expect(tools.createNote.inputSchema).toMatchObject({ type: "object", required: ["title"], properties: { body: { type: "string", maxLength: 10_000 } } });

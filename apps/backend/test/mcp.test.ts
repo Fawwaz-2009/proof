@@ -40,7 +40,7 @@ describe("the session handshake (2025-03-26 to 2025-11-25)", () => {
     expect(result.protocolVersion).toBe("2025-06-18");
     expect(result.serverInfo.name).toBe(testConfig.APP_NAME);
     expect(result.capabilities.tools).toBeDefined();
-    expect(result.instructions).toContain("notes");
+    expect(result.instructions).toStartWith("Tools for the account that owns this agent key");
   });
 
   test("a later request with the session id works, though the server that issued it is gone", async () => {

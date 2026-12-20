@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Validator } from "@seriousme/openapi-schema-validator";
-import { SessionCookieName } from "../src/contracts/index.ts";
+import { AppApi, SessionCookieName } from "../src/contracts/index.ts";
 import { makeTestBackend, type TestBackend } from "./support/backend.ts";
 
 /**
@@ -30,8 +30,15 @@ describe("/api/openapi.json", () => {
   });
 
   test("covers every endpoint, under the /api prefix the website forwards", () => {
-    expect(Object.keys(document.paths).sort()).toEqual(["/api/agent-keys", "/api/agent-keys/{id}", "/api/me", "/api/notes", "/api/notes/{id}"]);
-    expect(Object.keys(document.paths["/api/notes/{id}"]).sort()).toEqual(["delete", "get"]);
+    // Read from the contract, so a new resource is covered without editing this test.
+    const endpoints = Object.values(AppApi.groups).flatMap((group) => Object.values(group.endpoints));
+    const paths = new Set(endpoints.map((endpoint) => endpoint.path.replace(/:(\w+)/g, "{$1}")));
+    expect(Object.keys(document.paths).sort()).toEqual([...paths].sort());
+    for (const path of paths) expect(path).toStartWith("/api/");
+    for (const endpoint of endpoints) {
+      expect(document.paths[endpoint.path.replace(/:(\w+)/g, "{$1}")]).toHaveProperty(endpoint.method.toLowerCase());
+    }
+    expect(Object.keys(document.paths)).toEqual(expect.arrayContaining(["/api/agent-keys", "/api/me", "/api/notes", "/api/notes/{id}"]));
   });
 
   test("documents notes for every door: summaries, descriptions, errors, the bearer scheme", () => {

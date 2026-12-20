@@ -39,9 +39,14 @@ const supportedVersions = protocols.map((protocol): string => protocol.protocolV
 const fallbackSessionVersion = McpProtocol.v2025_03_26.protocolVersion;
 const protocolVersionMeta = "io.modelcontextprotocol/protocolVersion";
 
+/**
+ * What every client is told about the server. Generic on purpose, so a
+ * new resource never edits this file: each tool's own description, cut
+ * from its endpoint, says what it does.
+ */
 const instructions =
-  "Tools for the notes of the account that owns this agent key: list, show, create and delete. " +
-  "Everything is scoped to that account. Images cannot be attached over MCP; use the HTTP API or the CLI for that.";
+  "Tools for the account that owns this agent key: each one acts on that account's data only, and its description says what it does and what each failure means. " +
+  "A tool takes exactly the fields in its input schema. File uploads cannot travel over MCP; use the HTTP API or the CLI for those.";
 
 const unauthorized = (message: string) =>
   HttpServerResponse.jsonUnsafe({ _tag: "Unauthorized", message }, { status: 401, headers: { "www-authenticate": 'Bearer realm="mcp"' } });
