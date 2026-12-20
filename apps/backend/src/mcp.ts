@@ -16,6 +16,13 @@
  * so the session id they echo is accepted and ignored. The tools keep
  * nothing per session (no subscriptions, no resources), so the replay
  * loses nothing.
+ *
+ * On Effect 4.1 or later, `McpServer.layerHttpRequestScoped` (built once,
+ * one server per request, tools as registrations) replaces the per-request
+ * build, the memo-map override and `dispatch` below. It is stateless only,
+ * so switching drops the replay, and with it the 2025-era clients: make
+ * the move in an Effect-upgrade PR, once the clients that matter speak
+ * 2026-07-28.
  */
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
