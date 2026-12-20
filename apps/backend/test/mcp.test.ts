@@ -59,6 +59,39 @@ describe("the session handshake (2025-03-26 to 2025-11-25)", () => {
   });
 });
 
+describe("the MCP-Protocol-Version header", () => {
+  test("a version sent and not spoken is a 400 Bad Request that lists the ones that are, never a fallback", async () => {
+    for (const [message, extra] of [
+      [{ jsonrpc: "2.0", id: 1, method: "tools/list" }, { "mcp-session-id": "from-another-isolate" }],
+      [initialize("2025-06-18"), {}],
+      [{ jsonrpc: "2.0", id: 2, method: "server/discover", params: {} }, {}],
+    ] as const) {
+      for (const version of ["2024-11-05", "2099-01-01", ""]) {
+        const response = await mcpPost(backend, key, message, { ...extra, "mcp-protocol-version": version });
+        expect(response.status).toBe(400);
+        const answer = await rpcResult(response);
+        expect(answer.error?.message).toBe(
+          `Bad Request: unsupported MCP-Protocol-Version ${JSON.stringify(version)}. This server speaks 2026-07-28, 2025-11-25, 2025-06-18, 2025-03-26.`,
+        );
+      }
+    }
+  });
+
+  test("every version the server speaks is accepted in the header", async () => {
+    for (const version of ["2025-03-26", "2025-06-18", "2025-11-25"]) {
+      const listed = await rpcResult(await mcpPost(backend, key, { jsonrpc: "2.0", id: 1, method: "tools/list" }, { "mcp-protocol-version": version }));
+      expect(listed.result.tools).toHaveLength(toolNames.length);
+    }
+    const discovered = await rpcResult(await statelessRequest(backend, key, 1, "server/discover"));
+    expect(discovered.result.supportedVersions).toContain("2026-07-28");
+  });
+
+  test("the version is checked after the key: without one, the answer is still the 401", async () => {
+    const response = await mcpPost(backend, undefined, { jsonrpc: "2.0", id: 1, method: "tools/list" }, { "mcp-protocol-version": "2099-01-01" });
+    expect(response.status).toBe(401);
+  });
+});
+
 describe("the stateless protocol (2026-07-28)", () => {
   test("server/discover names the server and its protocol versions", async () => {
     const { result } = await rpcResult(await statelessRequest(backend, key, 1, "server/discover"));

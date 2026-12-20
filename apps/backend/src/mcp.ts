@@ -34,8 +34,8 @@ export const McpPath = "/api/mcp";
 const protocols = [McpProtocol.v2026_07_28, McpProtocol.v2025_11_25, McpProtocol.v2025_06_18, McpProtocol.v2025_03_26] as const;
 
 const statelessVersion = McpProtocol.v2026_07_28.protocolVersion;
-const sessionVersions = new Set<string>([McpProtocol.v2025_11_25.protocolVersion, McpProtocol.v2025_06_18.protocolVersion, McpProtocol.v2025_03_26.protocolVersion]);
-/** The spec's assumption for a client that sends no MCP-Protocol-Version header. */
+const supportedVersions = protocols.map((protocol): string => protocol.protocolVersion);
+/** The spec's assumption for a client that sends no MCP-Protocol-Version header, and only then. */
 const fallbackSessionVersion = McpProtocol.v2025_03_26.protocolVersion;
 const protocolVersionMeta = "io.modelcontextprotocol/protocolVersion";
 
@@ -45,6 +45,22 @@ const instructions =
 
 const unauthorized = (message: string) =>
   HttpServerResponse.jsonUnsafe({ _tag: "Unauthorized", message }, { status: 401, headers: { "www-authenticate": 'Bearer realm="mcp"' } });
+
+/**
+ * A request that names a protocol version this server does not speak gets
+ * the spec's 400 Bad Request, listing the versions it does. Only a header
+ * left out falls back to 2025-03-26: one sent and unknown is never
+ * guessed at.
+ */
+const unsupportedVersion = (version: string) =>
+  HttpServerResponse.jsonUnsafe(
+    {
+      jsonrpc: "2.0",
+      id: null,
+      error: { code: -32000, message: `Bad Request: unsupported MCP-Protocol-Version ${JSON.stringify(version)}. This server speaks ${supportedVersions.join(", ")}.` },
+    },
+    { status: 400 },
+  );
 
 const bearerToken = (header: string | undefined) => (header === undefined ? undefined : /^Bearer\s+(\S+)\s*$/i.exec(header)?.[1]);
 
@@ -112,6 +128,8 @@ export const McpRoutesLive = HttpRouter.addAll(
     /** One request from a resolved key: a server of its own, running every tool as the key's owner. */
     const serve = (request: HttpServerRequest.HttpServerRequest, user: SessionUser, credential: Credential) =>
       Effect.gen(function* () {
+        const version = request.headers["mcp-protocol-version"];
+        if (version !== undefined && !supportedVersions.includes(version)) return unsupportedVersion(version);
         const caller = Context.make(CurrentUser, user).pipe(Context.add(CurrentCredential, credential));
         // A fresh memo map. toHttpEffect forks the one the request fiber
         // carries (the Worker's, where HttpRouter.layer is already built),
@@ -128,7 +146,7 @@ export const McpRoutesLive = HttpRouter.addAll(
           return yield* dispatch(app, request.method === "POST" ? derive(request, headers, body) : request);
         }
 
-        const protocolVersion = sessionVersions.has(headers["mcp-protocol-version"] ?? "") ? headers["mcp-protocol-version"]! : fallbackSessionVersion;
+        const protocolVersion = headers["mcp-protocol-version"] ?? fallbackSessionVersion;
         const { "mcp-protocol-version": _version, ...initializeHeaders } = headers;
         const initialized = yield* dispatch(app, derive(request, initializeHeaders, replayedInitialize(protocolVersion)));
         const sessionId = initialized.headers["mcp-session-id"];
