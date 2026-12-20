@@ -216,8 +216,11 @@ domain code, so they see exactly what that account sees.
    `login` checks the key against the site, then saves it in
    `~/.config/app-cli/config.json` (mode 0600). `APP_URL` and
    `APP_AGENT_KEY` take the place of the saved login (CI, scripts), and
-   `--url` beats both. `--json` prints the API's JSON. The CLI never prints
-   the key.
+   `--url` beats both. A key only ever goes to its own site: the
+   environment's to the one `APP_URL` names, a saved one to the site it
+   was saved for. A `--url` anywhere else uses the key saved for that site
+   or stops before sending anything. `--json` prints the API's JSON. The
+   CLI never prints the key.
 
 4. **Call the API directly.** The reference is at `/api/docs` (Scalar),
    the OpenAPI document at `/api/openapi.json`, both generated from the

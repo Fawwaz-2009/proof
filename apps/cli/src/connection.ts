@@ -1,8 +1,9 @@
 /**
  * Where the CLI talks to and with which key. The URL comes from `--url`,
- * then `APP_URL`, then the one `login` saved last. The key comes from
- * `APP_AGENT_KEY`, then the one `login` saved for that URL. Saved keys live
- * in one JSON file readable by its owner only (0600, in a 0700 directory):
+ * then `APP_URL`, then the one `login` saved last. Every key is bound to
+ * one origin and sent nowhere else: `APP_AGENT_KEY` to the origin `APP_URL`
+ * names, a saved key to the origin it was saved for. Saved keys live in
+ * one JSON file readable by its owner only (0600, in a 0700 directory):
  * `$APP_CLI_CONFIG`, or `$XDG_CONFIG_HOME/app-cli/config.json`, or
  * `~/.config/app-cli/config.json`. The key itself is never printed.
  */
@@ -69,31 +70,50 @@ const isLoopback = (hostname: string) => hostname === "localhost" || hostname.en
  * anywhere else would send the key across the network in the clear. The
  * bad input is never echoed, since it may hold a secret.
  */
-const parseUrl = (input: string) => {
+const parseUrl = (input: string, source: string) => {
   const url = URL.canParse(input) ? new URL(input) : undefined;
   const secure = url !== undefined && (url.protocol === "https:" || (url.protocol === "http:" && isLoopback(url.hostname)));
   return secure && url.username === "" && url.password === ""
     ? Effect.succeed(new URL(url.origin))
-    : Effect.fail(new CliFailure({ exitCode: 2, message: "The URL must be an https origin such as https://example.com (plain http only for localhost)." }));
+    : Effect.fail(new CliFailure({ exitCode: 2, message: `${source} must be an https origin such as https://example.com (plain http only for localhost).` }));
 };
+
+const envUrl = Config.option(Config.String("APP_URL")).pipe(Effect.orDie);
 
 export const resolveUrl = (flag: Option.Option<string>) =>
   Effect.gen(function* () {
-    if (Option.isSome(flag)) return yield* parseUrl(flag.value);
-    const env = yield* Config.option(Config.String("APP_URL")).pipe(Effect.orDie);
-    if (Option.isSome(env)) return yield* parseUrl(env.value);
+    if (Option.isSome(flag)) return yield* parseUrl(flag.value, "--url");
+    const env = yield* envUrl;
+    if (Option.isSome(env)) return yield* parseUrl(env.value, "APP_URL");
     const saved = yield* readSaved;
-    if (saved.url !== undefined) return yield* parseUrl(saved.url);
+    if (saved.url !== undefined) return yield* parseUrl(saved.url, "The saved URL");
     return yield* new CliFailure({ exitCode: 2, message: "Which server? Pass --url, set APP_URL, or run login --url <url> once." });
   });
 
+/**
+ * The key for a URL. `APP_AGENT_KEY` belongs to the origin `APP_URL`
+ * names, so a `--url` elsewhere never carries it: that origin gets the
+ * key saved for it, or nothing is sent at all. A key from the environment
+ * cannot leak to a server it was not set for, typo or not.
+ */
 const resolveKey = (url: URL) =>
   Effect.gen(function* () {
     const env = yield* Config.option(Config.Redacted("APP_AGENT_KEY")).pipe(Effect.orDie);
-    if (Option.isSome(env)) return env.value;
+    const appUrl = Option.isSome(env) ? yield* envUrl : Option.none<string>();
+    const boundTo = Option.isSome(appUrl) ? (yield* parseUrl(appUrl.value, "APP_URL")).origin : undefined;
+    if (Option.isSome(env) && boundTo === url.origin) return env.value;
     const saved = (yield* readSaved).keys[url.origin];
     if (saved !== undefined) return Redacted.make(saved);
-    return yield* new CliFailure({ exitCode: 4, message: `No agent key for ${url.origin}. Run login, or set APP_AGENT_KEY.` });
+    if (Option.isSome(env)) {
+      return yield* new CliFailure({
+        exitCode: 4,
+        message:
+          boundTo === undefined
+            ? `APP_AGENT_KEY is only sent to the site APP_URL names, and APP_URL is not set. Set it to the site the key belongs to, or run login --url ${url.origin}.`
+            : `APP_AGENT_KEY belongs to ${boundTo} (APP_URL), so it is not sent to ${url.origin}. Run login --url ${url.origin}, or point APP_URL there.`,
+      });
+    }
+    return yield* new CliFailure({ exitCode: 4, message: `No agent key for ${url.origin}. Run login, or set APP_URL and APP_AGENT_KEY.` });
   });
 
 /** The typed client of the backend contract, sending the key as a bearer token. */

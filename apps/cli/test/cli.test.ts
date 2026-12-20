@@ -77,7 +77,7 @@ describe("login and logout", () => {
 
     const after = await cli(["notes", "list"], { env: { APP_CLI_CONFIG: isolated } });
     expect(after.code).toBe(4);
-    expect(after.stderr.join("\n")).toContain("Run login, or set APP_AGENT_KEY");
+    expect(after.stderr.join("\n")).toContain("Run login, or set APP_URL and APP_AGENT_KEY");
     expect(after.requests).toHaveLength(0);
   });
 });
@@ -94,11 +94,51 @@ describe("credentials from the environment", () => {
   test("a revoked key fails with a readable reason and a nonzero exit", async () => {
     const { key, agentKey } = await createAgentKey(backend, ada, "soon revoked");
     await backend.fetch(`/api/agent-keys/${agentKey.id}`, { method: "DELETE", headers: { cookie: ada.cookie } });
-    const run = await cli(["notes", "list", "--json"], { env: { APP_AGENT_KEY: key } });
+    const run = await cli(["notes", "list", "--json"], { env: { APP_URL: backend.origin, APP_AGENT_KEY: key } });
     expect(run.code).toBe(4);
     expect(run.stdout).toEqual([]);
     expect(run.stderr.join("\n")).toContain("The agent key was rejected");
     expectNoKey(run, key);
+  });
+
+  test("APP_AGENT_KEY goes only to the site APP_URL names: a --url elsewhere stops before any request", async () => {
+    const run = await cli(["whoami", "--url", "http://other.localhost"], {
+      env: { APP_CLI_CONFIG: join(dir, "none.json"), APP_URL: backend.origin, APP_AGENT_KEY: adaKey },
+    });
+    expect(run.code).toBe(4);
+    expect(run.stderr.join("\n")).toContain(`APP_AGENT_KEY belongs to ${backend.origin} (APP_URL), so it is not sent to http://other.localhost`);
+    expect(run.requests).toHaveLength(0);
+    expectNoKey(run, adaKey);
+  });
+
+  test("APP_AGENT_KEY without APP_URL is sent nowhere, not even to the saved site", async () => {
+    const isolated = join(dir, "url-only.json");
+    writeFileSync(isolated, JSON.stringify({ url: backend.origin, keys: {} }));
+    const run = await cli(["whoami"], { env: { APP_CLI_CONFIG: isolated, APP_AGENT_KEY: adaKey } });
+    expect(run.code).toBe(4);
+    expect(run.stderr.join("\n")).toContain("APP_URL is not set");
+    expect(run.requests).toHaveLength(0);
+  });
+
+  test("a --url away from APP_URL gets the key saved for that site, never the one in the environment", async () => {
+    const { key: graceKey } = await createAgentKey(backend, grace, "env");
+    const isolated = join(dir, "other-site.json");
+    writeFileSync(isolated, JSON.stringify({ url: "http://other.localhost", keys: { "http://other.localhost": adaKey } }));
+    const run = await cli(["whoami", "--json", "--url", "http://other.localhost"], {
+      env: { APP_CLI_CONFIG: isolated, APP_URL: backend.origin, APP_AGENT_KEY: graceKey },
+    });
+    expect(run.code).toBe(0);
+    expect(json(run).email).toBe("ada@example.com");
+    expect(run.requests.map((request) => request.headers.get("authorization"))).toEqual([`Bearer ${adaKey}`]);
+  });
+
+  test("a saved key goes only to the site it was saved for", async () => {
+    const isolated = join(dir, "one-site.json");
+    writeFileSync(isolated, JSON.stringify({ url: backend.origin, keys: { [backend.origin]: adaKey } }));
+    const run = await cli(["whoami", "--url", "http://other.localhost"], { env: { APP_CLI_CONFIG: isolated } });
+    expect(run.code).toBe(4);
+    expect(run.stderr.join("\n")).toContain("No agent key for http://other.localhost");
+    expect(run.requests).toHaveLength(0);
   });
 
   test("plain http is refused for anything but localhost, before any request", async () => {
