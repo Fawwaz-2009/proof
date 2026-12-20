@@ -31,6 +31,7 @@ export {
   MaxAgentKeyDays,
   RevokeAgentKey,
 } from "./agent-keys.ts";
+export { AgentKeyLength, AgentKeyPrefix, formatAgentKey, isWellFormedAgentKey } from "./agent-key-format.ts";
 export { MeApi, Whoami } from "./me.ts";
 export { AgentAuthenticated, Authenticated, Caller, Credential, CurrentCredential, CurrentUser, SessionCookieName, SessionUser, Unauthorized } from "./auth.ts";
 export { SchemaErrorHandler, ValidationError } from "./validation.ts";

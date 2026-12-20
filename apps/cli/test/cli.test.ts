@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { formatAgentKey } from "@app/backend/contract";
 import { createAgentKey, makeTestBackend, type TestBackend, type TestUser } from "@app/backend/testing";
 import { expectNoKey, json, makeCli } from "./support/cli.ts";
 
@@ -46,19 +47,45 @@ describe("login and logout", () => {
     expect(JSON.parse(readFileSync(configFile, "utf8"))).toEqual({ url: backend.origin, keys: { [backend.origin]: adaKey } });
   });
 
+  test("login never writes the key into an existing file: a new owner-only one replaces it", async () => {
+    const loose = join(dir, "loose", "config.json");
+    mkdirSync(join(dir, "loose"), { recursive: true });
+    writeFileSync(loose, '{"keys":{}}\n', { mode: 0o644 });
+    const before = statSync(loose);
+    expect(before.mode & 0o777).toBe(0o644);
+
+    const run = await cli(["login", "--url", backend.origin], { stdin: adaKey, env: { APP_CLI_CONFIG: loose } });
+    expect(run.code).toBe(0);
+    const after = statSync(loose);
+    expect(after.ino).not.toBe(before.ino);
+    expect(after.mode & 0o777).toBe(0o600);
+    expect(JSON.parse(readFileSync(loose, "utf8")).keys[backend.origin]).toBe(adaKey);
+    expect(readdirSync(join(dir, "loose"))).toEqual(["config.json"]);
+  });
+
   test("login refuses a key the server rejects, and saves nothing", async () => {
     const isolated = join(dir, "rejected.json");
-    const run = await cli(["login", "--url", backend.origin], { stdin: `ak_${"x".repeat(43)}`, env: { APP_CLI_CONFIG: isolated } });
+    // Well formed, checksum and all, but nobody's key.
+    const unknown = formatAgentKey(crypto.getRandomValues(new Uint8Array(32)));
+    const run = await cli(["login", "--url", backend.origin], { stdin: unknown, env: { APP_CLI_CONFIG: isolated } });
     expect(run.code).toBe(4);
     expect(run.stderr.join("\n")).toContain("Unknown, revoked or expired agent key");
     expect(() => statSync(isolated)).toThrow();
   });
 
-  test("login refuses input that is not a key before calling the server", async () => {
+  test("login refuses input that is not a key, or a key with a slip in it, before calling the server", async () => {
     const run = await cli(["login", "--url", backend.origin], { stdin: "hunter2" });
     expect(run.code).toBe(2);
     expect(run.requests).toHaveLength(0);
     expect(run.stderr.join("\n")).not.toContain("hunter2");
+
+    const at = adaKey.length - 1;
+    const slipped = adaKey.slice(0, at) + (adaKey[at] === "A" ? "B" : "A");
+    const typo = await cli(["login", "--url", backend.origin], { stdin: slipped });
+    expect(typo.code).toBe(2);
+    expect(typo.requests).toHaveLength(0);
+    expect(typo.stderr.join("\n")).toContain("ends in a checksum");
+    expect(typo.stderr.join("\n")).not.toContain(slipped);
   });
 
   test("whoami uses the saved URL and key, and names the key", async () => {

@@ -278,9 +278,13 @@ random code. When testing anything that can really send, use a
 real, verified inbox supplied at test time (env or secret), never an
 address committed to the source tree.
 
-Agent keys (`src/domain/agent-keys.ts`) are the other way in: `ak_` plus
-32 random bytes, shown once at creation and stored as a SHA-256 (a
-high-entropy token needs no slow hash), with a short visible prefix,
+Agent keys (`src/domain/agent-keys.ts`) are the other way in:
+`proof_ak_`, 32 random bytes in base62 and a CRC32 checksum, shaped so
+secret scanners can recognise a leaked one (the format is
+`src/contracts/agent-key-format.ts`; rename the prefix with the app, before
+the first key is handed out). A key is shown once at creation and stored
+as a SHA-256 (a high-entropy token needs no slow hash), with a short
+visible prefix,
 created and last-used times, an optional expiry (1 to 365 days, set at
 creation), and a revoke. Two middlewares, chosen per group:
 

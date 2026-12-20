@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
 import { Command, Prompt } from "effect/cli";
-import { Caller } from "@app/backend/contract";
+import { AgentKeyLength, AgentKeyPrefix, Caller, isWellFormedAgentKey } from "@app/backend/contract";
 import { clientFor, connect, forgetKey, resolveUrl, saveKey } from "../connection.ts";
 import { CliFailure } from "../errors.ts";
 import { printResult } from "../output.ts";
@@ -17,8 +17,11 @@ const readKey = Effect.gen(function* () {
     ? Redacted.value(yield* Prompt.run(Prompt.Hidden({ message: "Paste your agent key (input is hidden)" })))
     : yield* stdio.stdin.pipe(Stream.decodeText(), Stream.mkString, Effect.orDie);
   const key = raw.trim();
-  if (!/^ak_[A-Za-z0-9_-]{43}$/.test(key)) {
-    return yield* new CliFailure({ exitCode: 2, message: "That is not an agent key: keys start with ak_ and are 46 characters long." });
+  if (!isWellFormedAgentKey(key)) {
+    return yield* new CliFailure({
+      exitCode: 2,
+      message: `That is not an agent key: a key starts with ${AgentKeyPrefix}, is ${AgentKeyLength} characters long and ends in a checksum. Copy it again from the Agent keys page.`,
+    });
   }
   return Redacted.make(key);
 });

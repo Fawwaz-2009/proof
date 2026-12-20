@@ -13,6 +13,7 @@ import { HttpApiError } from "effect/http-api";
 import { AppDatabase } from "../../config/database/index.ts";
 import { AuthUser } from "../../config/database/auth-tables.ts";
 import { AgentKey } from "../../config/database/schema.ts";
+import { AgentKeyPrefix, formatAgentKey, isWellFormedAgentKey } from "../contracts/agent-key-format.ts";
 import { CreatedAgentKey } from "../contracts/agent-keys.ts";
 import { type Credential, CurrentUser, SessionUser } from "../contracts/auth.ts";
 import { buildAgentKeyView } from "../views/agent-keys.builder.ts";
@@ -31,32 +32,20 @@ export interface AgentKeyOwner {
 
 const dayMs = 86_400_000;
 
-/** Every key starts with this, so people (and secret scanners) can recognize one. */
-export const AgentKeyPrefix = "ak_";
-
-/** How much of a key the list shows: the marker plus eight random characters. */
+/** How much of a key the list shows: the prefix plus eight random characters. */
 const visibleLength = AgentKeyPrefix.length + 8;
 
 /** `last_used_at` is refreshed at most once a minute per key, so a busy agent does not write on every request. */
 const touchIntervalMs = 60_000;
 
-const base64Url = (bytes: Uint8Array) =>
-  btoa(String.fromCharCode(...bytes))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-
-/** A new key: the marker and 32 random bytes, base64url (256 bits of entropy). */
-export const generateAgentKey = () => AgentKeyPrefix + base64Url(crypto.getRandomValues(new Uint8Array(32)));
+/** A new key: 32 random bytes (256 bits of entropy), formatted for scanners (contracts/agent-key-format.ts). */
+export const generateAgentKey = () => formatAgentKey(crypto.getRandomValues(new Uint8Array(32)));
 
 /** The stored form of a key: its SHA-256, hex. */
 export const hashAgentKey = (key: string) =>
   Effect.promise(() => crypto.subtle.digest("SHA-256", new TextEncoder().encode(key))).pipe(
     Effect.map((digest) => Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("")),
   );
-
-/** Cheap shape check before any hashing or query: anything else cannot be a key. */
-const looksLikeKey = (key: string) => key.startsWith(AgentKeyPrefix) && key.length === AgentKeyPrefix.length + 43;
 
 const makeAgentKeys = Effect.gen(function* () {
   const db = yield* AppDatabase;
@@ -105,7 +94,8 @@ const makeAgentKeys = Effect.gen(function* () {
      */
     authenticate: (key: string) =>
       Effect.gen(function* () {
-        if (!looksLikeKey(key)) return Option.none<AgentKeyOwner>();
+        // The shape and checksum first: a mistyped or made-up key costs no query.
+        if (!isWellFormedAgentKey(key)) return Option.none<AgentKeyOwner>();
         const keyHash = yield* hashAgentKey(key);
         const now = new Date();
         const rows = yield* db

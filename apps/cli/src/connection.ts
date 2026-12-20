@@ -55,9 +55,12 @@ const writeSaved = (saved: SavedConfig) =>
     const path = yield* Path.Path;
     const file = yield* configPath;
     yield* fs.makeDirectory(path.dirname(file), { recursive: true, mode: 0o700 });
-    yield* fs.writeFileString(file, `${yield* Schema.encodeEffect(SavedConfigJson)(saved)}\n`, { mode: 0o600 });
-    // writeFile's mode only applies to new files: tighten an existing one too.
-    yield* fs.chmod(file, 0o600);
+    // A new file, owner-only from its first byte, then renamed over the old
+    // one: the key is never written into an existing file, however loose
+    // that file's mode, and a crash leaves the old config whole.
+    const temporary = `${file}.${crypto.randomUUID()}.tmp`;
+    yield* fs.writeFileString(temporary, `${yield* Schema.encodeEffect(SavedConfigJson)(saved)}\n`, { mode: 0o600, flag: "wx" });
+    yield* fs.rename(temporary, file).pipe(Effect.onError(() => fs.remove(temporary).pipe(Effect.ignore)));
     return file;
   }).pipe(Effect.orDie);
 

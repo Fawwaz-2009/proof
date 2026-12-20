@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as Effect from "effect/Effect";
-import { AgentKeyPrefix, hashAgentKey } from "../src/domain/agent-keys.ts";
+import { AgentKeyLength, AgentKeyPrefix, isWellFormedAgentKey } from "../src/contracts/index.ts";
+import { generateAgentKey, hashAgentKey } from "../src/domain/agent-keys.ts";
 import { crossSiteWriteMessage } from "../src/middlewares/authentication.ts";
 import { createAgentKey, makeTestBackend, type TestBackend, type TestUser } from "./support/backend.ts";
 import { mcpPost } from "./support/mcp.ts";
@@ -31,8 +32,8 @@ describe("creating a key", () => {
   test("returns the secret once and stores only its hash", async () => {
     const created = await createAgentKey(backend, ada, "laptop");
     expect(created.key.startsWith(AgentKeyPrefix)).toBe(true);
-    expect(created.key).toHaveLength(46);
-    expect(created.agentKey.prefix).toBe(created.key.slice(0, 11));
+    expect(created.key).toHaveLength(AgentKeyLength);
+    expect(created.agentKey.prefix).toBe(created.key.slice(0, AgentKeyPrefix.length + 8));
 
     const row = backend.sqlite.query("SELECT * FROM agent_keys WHERE id = ?").get(created.agentKey.id) as Record<string, unknown>;
     expect(row.key_hash).toBe(await Effect.runPromise(hashAgentKey(created.key)));
@@ -118,9 +119,25 @@ describe("using a key", () => {
   });
 
   test("an unknown key reads exactly like a revoked one", async () => {
-    const response = await backend.fetch("/api/notes", { headers: bearer(`${AgentKeyPrefix}${"x".repeat(43)}`) });
+    const response = await backend.fetch("/api/notes", { headers: bearer(generateAgentKey()) });
     expect(response.status).toBe(401);
     expect(await response.json()).toEqual(rejected);
+  });
+
+  test("is shaped for secret scanners: this app's prefix, one base62 word, and a checksum one slip breaks", async () => {
+    const { key } = await createAgentKey(backend, ada, "scanner");
+    expect(key).toMatch(new RegExp(`^${AgentKeyPrefix}[0-9A-Za-z]{49}$`));
+    expect(isWellFormedAgentKey(key)).toBe(true);
+
+    // One character of the random part changed: same shape, broken checksum.
+    const at = AgentKeyPrefix.length + 5;
+    const slipped = key.slice(0, at) + (key[at] === "A" ? "B" : "A") + key.slice(at + 1);
+    expect(slipped).toMatch(new RegExp(`^${AgentKeyPrefix}[0-9A-Za-z]{49}$`));
+    expect(isWellFormedAgentKey(slipped)).toBe(false);
+    const response = await backend.fetch("/api/notes", { headers: bearer(slipped) });
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual(rejected);
+    expect((await backend.fetch("/api/notes", { headers: bearer(key) })).status).toBe(200);
   });
 
   test("a wrong key is a 401 even with a valid session alongside it", async () => {
