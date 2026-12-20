@@ -303,13 +303,16 @@ each with tests. Notes is the exemplar: copy its files, never a new shape.
   docs title and the tool title; the description is what an agent reads
   to decide on a call, so write it for one: what it does, what it
   returns, what each failure means.
-- A tool is `endpointTool(Endpoint)`: name, title, description,
-  parameters, success and failure come from the endpoint, and the hints
-  from the method (GET read-only and idempotent, DELETE destructive).
-  Pass `{ parameters }` only when the endpoint's input is not JSON:
-  createNote is multipart, so its tool takes `Schema.Struct(NoteFields)`
-  and no image (images stay HTTP and CLI only). A new resource never
-  touches `src/mcp.ts`.
+- A tool is `endpointTool(Endpoint)`: name, title, description, success
+  and failure come from the endpoint, and the hints from the method (GET
+  read-only and idempotent, DELETE destructive). Its parameters are the
+  endpoint's whole input: path params, query and JSON payload fields in
+  one struct. An input a JSON tool call cannot carry is never dropped:
+  a multipart payload or declared headers will not compile without
+  `{ parameters }`. A non-struct part, or a field in two places, throws
+  at startup. createNote is multipart, so its tool takes
+  `Schema.Struct(NoteFields)` and no image (images stay HTTP and CLI
+  only). A new resource never touches `src/mcp.ts`.
 - A command validates its flags with the contract's field schemas
   (`Flag.withSchema(NoteFields.title)`), calls the typed client, and
   prints through `printResult`: readable text by default, the endpoint's
