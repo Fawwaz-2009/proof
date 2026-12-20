@@ -8,7 +8,8 @@ import { Notes } from "../domain/notes.ts";
  * The controller layer: yields the domain service and the filesystem (to
  * read the persisted multipart file part), adapting the contract payload
  * into plain domain inputs. Content-type and size limits are enforced by the
- * contract schema before the domain runs.
+ * contract schema before the domain runs. The MCP tools in src/tools/notes.ts
+ * call the same domain methods.
  */
 export const notesHandlers = HttpApiBuilder.group(AppApi, "notes", (handlers) =>
   Effect.gen(function* () {
@@ -28,6 +29,7 @@ export const notesHandlers = HttpApiBuilder.group(AppApi, "notes", (handlers) =>
           return yield* notes.createNote({ title: payload.title, body: payload.body, image });
         }),
       listNotes: () => notes.listNotes(),
+      showNote: ({ params }) => notes.showNote(params.id),
       destroyNote: ({ params }) => notes.destroyNote(params.id),
     });
   }),

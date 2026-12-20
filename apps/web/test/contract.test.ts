@@ -5,8 +5,8 @@ import * as Result from "effect/Result";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { HttpApiError } from "effect/http-api";
-import { Unauthorized } from "@app/backend/contract";
-import { NoteView, ValidationError } from "@app/backend/contract/notes";
+import { Unauthorized, ValidationError } from "@app/backend/contract";
+import { NoteView } from "@app/backend/contract/notes";
 
 /**
  * The contract bridge (src/client/contract.ts) makes three promises:

@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import { HttpApiError, HttpApiMiddleware } from "effect/http-api";
-import { SchemaErrorHandler, ValidationError } from "../contracts/notes.ts";
+import { SchemaErrorHandler, ValidationError } from "../contracts/validation.ts";
 
 /**
  * Translates schema-decode failures (payload shape, size limits, content-type

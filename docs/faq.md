@@ -131,6 +131,76 @@ its error display live beside its two lines of UI. Supporting UI lives in
 the dash-prefixed `-components` folder next to the route, which TanStack
 Router excludes from the route tree.
 
+## Agents
+
+**Why agent keys and not OAuth?**
+A key is one row, one hash and one header, and it works the same for an
+MCP client, the CLI, curl and CI. MCP's OAuth flow means running an
+authorization server inside the app: discovery documents, client
+registration, consent, token refresh and revocation, each one more
+surface to secure and test, and clients implement the dance unevenly. A
+key costs the person one copy and paste, is revoked per agent from the
+Agent keys page, and asks a fresh clone for no new credential or setup
+step. What a key cannot do is scope itself: it acts as the account on
+every resource agents operate, and never on keys, the profile or billing,
+which stay behind the browser session. When the app needs third-party
+clients acting for people who never see a key, OAuth is the upgrade, and
+it plugs into one place: the `AgentAuthenticated` middleware, which turns
+a credential into the current user.
+
+**Why does MCP live in the backend Worker?**
+Because the tools must call the domain, and the domain lives there, built
+at init from the D1 binding, the bucket and the auth instance. A separate
+MCP Worker would reach the domain over a binding or HTTP: a second hop, a
+second auth check, a second deploy unit, and a second place for owner
+scoping to drift. Inside the backend a tool handler is one line that calls
+the controller's own domain method. It also costs nothing new: no Worker,
+binding or Cloudflare product, and the website already forwards `/api/*`,
+so `/api/mcp` is public on every stage without touching the web app.
+
+**Why is the MCP endpoint stateless?**
+A Worker isolate cannot keep a server running between requests, and two
+requests can land on two isolates. So each request builds a fresh server
+for the key's owner, answers, and is gone. Clients on the 2026-07-28
+protocol are stateless by design; older ones expect `initialize` to open
+a session, so the endpoint replays an `initialize` before each of their
+requests and ignores the session id they echo. The tools keep nothing per
+session (no subscriptions, no resources), so the replay loses nothing.
+Real sessions would need Durable Objects, a Cloudflare product the stack
+does not use.
+
+**Why do the doors share the domain code?**
+Because the domain is where the rules are. Owner scoping, the checks on
+what is really uploaded, and the uniform 404s are written once in
+`domain/notes.ts`, and they hold for HTTP, MCP and the CLI because all
+three call it: a door that re-implemented them would drift, and an agent
+would find the door where a rule is missing. The CLI is a client of the
+HTTP API (the typed client derived from the contract), and each MCP tool
+is cut from a contract endpoint, so the names, descriptions and schemas
+an agent sees are the ones in the docs.
+
+**Why are the tools and commands written per resource, not generated?**
+Half of each is generated already. `endpointTool` takes a tool's name,
+title, description, schemas and hints from its endpoint, and a command's
+flags validate with the contract's field schemas and print with the
+endpoint's success schema. What stays hand-written is what generates
+badly: which domain method a tool calls (generating it means calling the
+app over HTTP from inside itself, or reaching into the controllers), and
+how a command reads and prints (a generated CLI takes `--payload-title`
+and prints raw JSON). Per resource that is a 30-line tools file and a
+100-line commands file, copied from notes, plus one line in each index.
+
+**Are the API docs public on production?**
+Yes, on every stage. They render the contract, which the website's
+browser bundle already ships, so hiding them would hide nothing anyone
+cannot read from the JavaScript. They show shapes, never data: every
+operation still needs an agent key or a session, and the page holds no
+credentials (to try a request, you paste your own key). Public docs are
+what make an integration self-serve: point a person or an agent at
+`/api/docs` and they can build against it. If an app ever adds endpoints
+whose existence is itself sensitive, gate the docs routes on the session
+instead of removing them.
+
 ## The two phases
 
 **Why does alchemy have two phases?**

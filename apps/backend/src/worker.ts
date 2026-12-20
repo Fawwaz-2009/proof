@@ -3,23 +3,15 @@ import * as Cloudflare from "alchemy/Cloudflare";
 import { ALCHEMY_DEV } from "alchemy/Phase";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Path from "effect/Path";
-import { Etag, HttpRouter } from "effect/http";
+import { HttpRouter } from "effect/http";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
-import * as HttpPlatform from "effect/http/HttpPlatform";
-import { HttpApiBuilder } from "effect/http-api";
 import { Auth } from "../config/auth.ts";
 import { AppDatabase } from "../config/database/index.ts";
-import { MemoryFsLive } from "../config/memory-fs.ts";
 import { devPort, prodName, websiteDomain } from "../config/domain.ts";
 import * as Config from "effect/Config";
 import { Redacted } from "effect";
 import { clientIp, RateLimits } from "../config/rate-limit.ts";
-import { AppApi } from "./contracts/index.ts";
-import { ApiHandlers } from "./controllers/index.ts";
-import { NotesLive } from "./domain/notes.ts";
-import { AuthenticatedLive } from "./middlewares/authentication.ts";
-import { SchemaErrorHandlerLive } from "./middlewares/schema-error.ts";
+import { AppRoutesLive } from "./app.ts";
 import { Files, FilesBucket } from "../config/storage.ts";
 
 /**
@@ -28,9 +20,6 @@ import { Files, FilesBucket } from "../config/storage.ts";
  * requirement INTO the router, before `toHttpEffect`, so the fetch that
  * reaches alchemy requires only what alchemy serves per request.
  */
-
-/** Platform services the HttpApi builder needs. Multipart files persist into the in-memory filesystem. */
-const HttpServicesLive = Layer.mergeAll(Path.layer, Etag.layerWeak, HttpPlatform.layer).pipe(Layer.provideMerge(MemoryFsLive));
 
 export default class Backend extends Cloudflare.Worker<Backend>()(
   "Backend",
@@ -85,8 +74,6 @@ export default class Backend extends Cloudflare.Worker<Backend>()(
     const authInstance = yield* Effect.provide(Auth, Auth.Live);
     const rateLimits = yield* Effect.provide(RateLimits, RateLimits.Live);
 
-    // Product surface: Notes group behind the authentication middleware.
-    const ApiRoutesLive = HttpApiBuilder.layer(AppApi);
     // Better Auth: its own framework, mounted as a raw catch-all before the
     // typed API. Tier 2 sits in front: 5 auth requests per minute per IP.
     // Every auth request can cost a real email, so floods stop here before
@@ -106,22 +93,21 @@ export default class Backend extends Cloudflare.Worker<Backend>()(
 
     // The discharge edge: everything the routes need is provided HERE, before
     // toHttpEffect, so the resulting fetch carries no requirements that
-    // alchemy cannot satisfy per request.
+    // alchemy cannot satisfy per request. AppRoutesLive (src/app.ts) is the
+    // product surface: the typed API, the MCP endpoint and the API docs,
+    // with their handlers, middlewares and domain services already
+    // provided; what it still needs is the infrastructure below.
 
-    const appLayer = Layer.mergeAll(ApiRoutesLive, AuthRoutesLive).pipe(
-      Layer.provide(ApiHandlers),
-      Layer.provide(AuthenticatedLive),
+    const appLayer = Layer.mergeAll(AppRoutesLive, AuthRoutesLive).pipe(
       Layer.provide(Auth.Live),
-      Layer.provide(NotesLive),
-      Layer.provide(HttpServicesLive),
       Layer.provide(AppDatabase.Live),
       Layer.provide(Files.Live),
-      Layer.provide(SchemaErrorHandlerLive),
+      Layer.provide(Layer.succeed(RateLimits, rateLimits)),
       Layer.provide(Alchemy.RuntimeContext.phantom),
     );
     const app = yield* HttpRouter.toHttpEffect(appLayer);
 
-    // Tier 1 wraps EVERYTHING the backend serves (typed API, auth mount):
+    // Tier 1 wraps EVERYTHING the backend serves (typed API, MCP, docs, auth mount):
     // 300 requests per minute per IP. A bad-actor clamp, never a
     // domain rule, so it answers plain HTTP 429 + Retry-After rather than a
     // typed contract error.

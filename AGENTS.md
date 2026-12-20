@@ -73,6 +73,8 @@ literal name. Never deploy another stage name to a real domain.
     alchemy deploy --stage X     # provision + deploy a stage
     cd apps/backend && tsc       # backend typecheck
     cd apps/web && tsc           # web typecheck
+    bun run test                 # bun test: backend (HTTP, MCP, docs), CLI, web contract
+    bun run cli --help           # the CLI, against any stage (see Agent doors)
 
 ## The two phases
 
@@ -124,10 +126,15 @@ methods carry only `CurrentUser` at runtime. Three rules follow:
 | Controller      | `src/controllers/` | yields services, adapts payloads to domain inputs           |
 | Domain          | `src/domain/`      | business rules as an Effect service; yields config services |
 | View            | `src/views/`       | `buildXxxView` factories: domain row → wire shape with URLs |
+| Tools           | `src/tools/`       | MCP tools cut from endpoints; handlers call the domain      |
 | Config services | `config/`          | infra resources wrapped as services (see below)             |
 
-Dependency direction: controller → domain → config services. Resources appear
-only inside `config/`; nothing above depends on alchemy types.
+Dependency direction: controller → domain → config services, and tool →
+domain the same way. Resources appear only inside `config/`; nothing above
+depends on alchemy types. `src/app.ts` composes the doors (the HttpApi,
+`/api/mcp`, the docs) with the middlewares and domain services they share,
+leaving only infrastructure for `worker.ts` to provide; the backend tests
+provide in-memory stand-ins for the same composition.
 
 ## The service idiom
 
@@ -262,6 +269,84 @@ another address's code. Production ignores the format and mails a
 random code. When testing anything that can really send, use a
 real, verified inbox supplied at test time (env or secret), never an
 address committed to the source tree.
+
+Agent keys (`src/domain/agent-keys.ts`) are the other way in: `ak_` plus
+32 random bytes, shown once at creation and stored as a SHA-256 (a
+high-entropy token needs no slow hash), with a short visible prefix,
+created and last-used times, and a revoke. Two middlewares, chosen per
+group:
+
+- `Authenticated`: the session only. Key management, the profile,
+  billing, and anything that grants or widens access.
+- `AgentAuthenticated`: `Authorization: Bearer <key>`, or the session
+  when no key is sent, both providing the same `CurrentUser`. A presented
+  key never falls back to the session. Unknown and revoked keys get the
+  same 401, and failed attempts count against the auth rate-limit tier
+  keyed `agent-key:<ip>` (429 once spent); valid keys are never counted.
+
+`/api/mcp` takes keys only, never the session.
+
+## Agent doors: every resource ships three
+
+A resource that agents operate ships three doors in one PR: HTTP endpoints
+(the contract), MCP tools (`src/tools/`), and CLI commands (`apps/cli`),
+each with tests. Notes is the exemplar: copy its files, never a new shape.
+
+- Every door calls the same domain method. Tools and commands never call
+  the app over HTTP from inside the Worker, and never re-implement a rule:
+  owner scoping (uniform 404s) lives in the domain, so it holds for every
+  door at once.
+- Agent-operated groups take `.middleware(AgentAuthenticated)`; see Auth
+  for what stays session-only.
+- Annotate every endpoint with
+  `OpenApi.annotations({ summary, description })`. The summary is the
+  docs title and the tool title; the description is what an agent reads
+  to decide on a call, so write it for one: what it does, what it
+  returns, what each failure means.
+- A tool is `endpointTool(Endpoint)`: name, title, description,
+  parameters, success and failure come from the endpoint, and the hints
+  from the method (GET read-only and idempotent, DELETE destructive).
+  Pass `{ parameters }` only when the endpoint's input is not JSON:
+  createNote is multipart, so its tool takes `Schema.Struct(NoteFields)`
+  and no image (images stay HTTP and CLI only). A new resource never
+  touches `src/mcp.ts`.
+- A command validates its flags with the contract's field schemas
+  (`Flag.withSchema(NoteFields.title)`), calls the typed client, and
+  prints through `printResult`: readable text by default, the endpoint's
+  success schema as JSON under `--json`. It never prints the key. A new
+  contract error gets its exit code in `apps/cli/src/errors.ts`.
+
+Files a new resource `x` touches (under `apps/backend` unless noted):
+
+| File                                                    | Change                                                            |
+| ------------------------------------------------------- | ----------------------------------------------------------------- |
+| `config/database/schema.ts` + `migrations/<generated>/` | the table; generate and commit both                               |
+| `src/contracts/x.ts`, `src/contracts/index.ts`          | annotated endpoints and the group; `.add(XApi)`                   |
+| `src/domain/x.ts`, `src/app.ts`                         | the service; `Layer.provide(XLive)` in `AppRoutesLive`            |
+| `src/views/x.builder.ts`                                | only when the wire shape differs from the row                     |
+| `src/controllers/x.ts`, `src/controllers/index.ts`      | the handlers; add them to `ApiHandlers`                           |
+| `src/tools/x.ts`, `src/tools/index.ts`                  | toolkit and handlers; add them to `AppToolkit`, `AppToolHandlers` |
+| `apps/cli/src/commands/x.ts`, `apps/cli/src/program.ts` | the command group; add it to `withSubcommands`                    |
+| `test/x.test.ts`, `apps/cli/test/x.test.ts`             | the tests below                                                   |
+
+The tests, per resource (`bun run test`; `bun run check` runs it):
+
+- HTTP: every endpoint as the owner, with a key and with the session.
+- Owner scoping: user A's key gets a 404 for user B's rows over HTTP,
+  MCP and the CLI, and the rows stay untouched.
+- MCP: tools/list carries the annotations and schemas; tools/call returns
+  a success and a declared failure (`isError`).
+- CLI: each command against the test backend, as text and as `--json`.
+
+Copy `apps/backend/test/notes.test.ts` and `apps/cli/test/notes.test.ts`.
+`makeTestBackend()` (`@app/backend/testing`) runs the real `AppRoutesLive`
+over bun:sqlite with the committed migrations applied, and in-memory auth,
+files and rate limits: `signIn(email)` returns a user with a session
+cookie, `createAgentKey(backend, user)` mints a key, and `backend.fetch`
+is the whole app. `test/support/mcp.ts` speaks JSON-RPC to it, and
+`makeCli(backend, dir, env)` (`apps/cli/test/support/cli.ts`) runs the
+real command tree against it. `mcp.test.ts` and `cli.test.ts` cover the
+transport and the CLI's own commands; a new resource never edits them.
 
 ## Web forms
 

@@ -1,0 +1,21 @@
+{
+  "name": "@app/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The command-line door: a typed client of the backend contract, authenticated with an agent key.",
+  "scripts": {
+    "start": "bun src/main.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@app/backend": "workspace:*",
+    "@effect/platform-bun": "4.0.2",
+    "effect": "4.0.2"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261010.1",
+    "@types/bun": "1.3.14",
+    "typescript": "^7.0.2"
+  }
+}

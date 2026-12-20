@@ -1,9 +1,17 @@
 import { Multipart } from "effect/http";
 import * as Schema from "effect/Schema";
-import { HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchema, HttpApiError } from "effect/http-api";
-import { Authenticated } from "./auth.ts";
+import { HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/http-api";
+import { AgentAuthenticated } from "./auth.ts";
+import { SchemaErrorHandler } from "./validation.ts";
 
-const NoteId = { id: Schema.String };
+/**
+ * The notes resource, the exemplar every resource copies. Each endpoint's
+ * description is written for every door at once: the API docs show it, and
+ * the MCP tool built from the endpoint (src/tools/notes.ts) uses it as the
+ * tool description. Keep them door-neutral and say what fails and when.
+ */
+
+const NoteIdParams = { id: Schema.String.annotate({ description: "The note's id, as returned when it was listed or created." }) };
 
 /**
  * The wire view of a note. Lives in the contract because the browser consumes
@@ -15,8 +23,8 @@ export class NoteView extends Schema.Class<NoteView>("NoteView")({
   title: Schema.String,
   body: Schema.String,
   /** ISO-8601 timestamp. */
-  createdAt: Schema.String,
-  imageUrl: Schema.NullOr(Schema.String),
+  createdAt: Schema.String.annotate({ description: "When the note was created, as an ISO-8601 timestamp." }),
+  imageUrl: Schema.NullOr(Schema.String).annotate({ description: "A signed link to the note's image, valid for 15 minutes, or null when it has none." }),
 }) {}
 
 /**
@@ -36,9 +44,17 @@ export const ListNotesResponse = Schema.Struct({
 });
 export type ListNotesResponse = typeof ListNotesResponse.Type;
 
+/**
+ * The text fields of a note, shared by every door that creates one: the
+ * multipart HTTP payload below, the MCP tool, and the CLI flags.
+ */
+export const NoteFields = {
+  title: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)).annotate({ description: "The note's title, 1 to 200 characters." }),
+  body: Schema.String.check(Schema.isMaxLength(10_000)).annotate({ description: "The note's text, up to 10,000 characters. May be empty." }),
+};
+
 export const CreateNoteInput = Schema.Struct({
-  title: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
-  body: Schema.String.check(Schema.isMaxLength(10_000)),
+  ...NoteFields,
   image: Schema.optional(
     Multipart.SingleFileSchema.pipe(
       Schema.check(
@@ -47,25 +63,55 @@ export const CreateNoteInput = Schema.Struct({
           identifier: "CreateNoteImageContentTypes",
         }),
       ),
-    ),
+    ).annotate({ description: "An optional image (PNG, JPEG, WebP or GIF, up to 10 MB)." }),
   ),
 }).pipe(HttpApiSchema.asMultipart({ maxFileSize: MaxImageBytes, maxTotalSize: MaxImageBytes }));
 export type CreateNoteInput = typeof CreateNoteInput.Type;
 
-export const ListNotes = HttpApiEndpoint.get("listNotes", "/notes", { success: ListNotesResponse });
+export const ListNotes = HttpApiEndpoint.get("listNotes", "/notes", { success: ListNotesResponse }).annotateMerge(
+  OpenApi.annotations({
+    summary: "List notes",
+    description: "Lists the caller's notes, newest first. A note with an image carries a signed imageUrl that works for 15 minutes.",
+  }),
+);
 
-export const CreateNote = HttpApiEndpoint.post("createNote", "/notes", { payload: CreateNoteInput, success: NoteView });
-
-export const DestroyNote = HttpApiEndpoint.delete("destroyNote", "/notes/:id", {
-  params: NoteId,
+export const ShowNote = HttpApiEndpoint.get("showNote", "/notes/:id", {
+  params: NoteIdParams,
   success: NoteView,
   error: [HttpApiError.NotFound],
-});
+}).annotateMerge(
+  OpenApi.annotations({
+    summary: "Show a note",
+    description: "Returns one of the caller's notes by id. Fails with NotFound when no note has that id or it belongs to someone else.",
+  }),
+);
 
-export class ValidationError extends Schema.TaggedError<ValidationError>()("ValidationError", { message: Schema.String }, { httpApiStatus: 400 }) {}
+export const CreateNote = HttpApiEndpoint.post("createNote", "/notes", { payload: CreateNoteInput, success: NoteView }).annotateMerge(
+  OpenApi.annotations({
+    summary: "Create a note",
+    description: "Creates a note owned by the caller, with a title and an optional body, and returns it.",
+  }),
+);
 
-export class SchemaErrorHandler extends HttpApiMiddleware.Service<SchemaErrorHandler, { provides: ValidationError }>()("api/SchemaErrorHandler", {
-  error: ValidationError,
-}) {}
+export const DestroyNote = HttpApiEndpoint.delete("destroyNote", "/notes/:id", {
+  params: NoteIdParams,
+  success: NoteView,
+  error: [HttpApiError.NotFound],
+}).annotateMerge(
+  OpenApi.annotations({
+    summary: "Delete a note",
+    description:
+      "Deletes one of the caller's notes, with its image, and returns the note as it was. This cannot be undone. Fails with NotFound when no note has that id or it belongs to someone else.",
+  }),
+);
 
-export class NotesApi extends HttpApiGroup.make("notes").add(ListNotes, CreateNote, DestroyNote).middleware(Authenticated).middleware(SchemaErrorHandler) {}
+/**
+ * An agent resource: `AgentAuthenticated` accepts an agent key
+ * (`Authorization: Bearer`) as well as the browser session, and both
+ * resolve to the same `CurrentUser`.
+ */
+export class NotesApi extends HttpApiGroup.make("notes")
+  .add(ListNotes, ShowNote, CreateNote, DestroyNote)
+  .middleware(AgentAuthenticated)
+  .middleware(SchemaErrorHandler)
+  .annotateMerge(OpenApi.annotations({ description: "Notes with an optional image: the exemplar resource. Agent keys and browser sessions both work." })) {}

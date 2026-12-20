@@ -1,0 +1,117 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createAgentKey, makeTestBackend, type TestBackend, type TestUser } from "@app/backend/testing";
+import { expectNoKey, json, makeCli } from "./support/cli.ts";
+
+/**
+ * The CLI's own commands, whatever the resources: login and logout, the
+ * saved config, whoami, and credentials from the environment. Each
+ * resource's commands are checked with the resource (test/notes.test.ts).
+ */
+
+let backend: TestBackend;
+let ada: TestUser;
+let grace: TestUser;
+let adaKey: string;
+let dir: string;
+let cli: ReturnType<typeof makeCli>["cli"];
+let configFile: string;
+
+beforeAll(async () => {
+  backend = await makeTestBackend();
+  ada = backend.signIn("ada@example.com", "Ada");
+  grace = backend.signIn("grace@example.com");
+  adaKey = (await createAgentKey(backend, ada, "cli")).key;
+  dir = mkdtempSync(join(tmpdir(), "app-cli-test-"));
+  ({ cli, configFile } = makeCli(backend, dir));
+});
+afterAll(async () => {
+  await backend.dispose();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+describe("login and logout", () => {
+  test("login checks the key, saves it owner-only, and never prints it", async () => {
+    const run = await cli(["login", "--url", backend.origin], { stdin: `${adaKey}\n` });
+    expect(run.code).toBe(0);
+    expect(run.stdout.join("\n")).toContain("Logged in to http://backend.localhost as ada@example.com");
+    expectNoKey(run, adaKey);
+    expect(run.requests.map((request) => new URL(request.url).pathname)).toEqual(["/api/me"]);
+
+    expect(statSync(configFile).mode & 0o777).toBe(0o600);
+    expect(statSync(join(dir, "config")).mode & 0o777).toBe(0o700);
+    expect(JSON.parse(readFileSync(configFile, "utf8"))).toEqual({ url: backend.origin, keys: { [backend.origin]: adaKey } });
+  });
+
+  test("login refuses a key the server rejects, and saves nothing", async () => {
+    const isolated = join(dir, "rejected.json");
+    const run = await cli(["login", "--url", backend.origin], { stdin: `ak_${"x".repeat(43)}`, env: { APP_CLI_CONFIG: isolated } });
+    expect(run.code).toBe(4);
+    expect(run.stderr.join("\n")).toContain("Unknown or revoked agent key");
+    expect(() => statSync(isolated)).toThrow();
+  });
+
+  test("login refuses input that is not a key before calling the server", async () => {
+    const run = await cli(["login", "--url", backend.origin], { stdin: "hunter2" });
+    expect(run.code).toBe(2);
+    expect(run.requests).toHaveLength(0);
+    expect(run.stderr.join("\n")).not.toContain("hunter2");
+  });
+
+  test("whoami uses the saved URL and key", async () => {
+    const run = await cli(["whoami", "--json"]);
+    expect(run.code).toBe(0);
+    expect(json(run)).toEqual({ id: ada.id, email: "ada@example.com", name: "Ada" });
+    expect(run.requests[0]!.headers.get("authorization")).toBe(`Bearer ${adaKey}`);
+    expectNoKey(run, adaKey);
+  });
+
+  test("logout forgets the key; commands then say how to log in", async () => {
+    const isolated = join(dir, "logout.json");
+    writeFileSync(isolated, JSON.stringify({ url: backend.origin, keys: { [backend.origin]: adaKey } }));
+    const out = await cli(["logout"], { env: { APP_CLI_CONFIG: isolated } });
+    expect(out.code).toBe(0);
+    expect(out.stdout.join("\n")).toContain("Forgot the key for http://backend.localhost");
+
+    const after = await cli(["notes", "list"], { env: { APP_CLI_CONFIG: isolated } });
+    expect(after.code).toBe(4);
+    expect(after.stderr.join("\n")).toContain("Run login, or set APP_AGENT_KEY");
+    expect(after.requests).toHaveLength(0);
+  });
+});
+
+describe("credentials from the environment", () => {
+  test("APP_URL and APP_AGENT_KEY work without any saved config", async () => {
+    const { key } = await createAgentKey(backend, grace, "ci");
+    const run = await cli(["whoami", "--json"], { env: { APP_CLI_CONFIG: join(dir, "none.json"), APP_URL: backend.origin, APP_AGENT_KEY: key } });
+    expect(run.code).toBe(0);
+    expect(json(run).email).toBe("grace@example.com");
+    expectNoKey(run, key);
+  });
+
+  test("a revoked key fails with a readable reason and a nonzero exit", async () => {
+    const { key, agentKey } = await createAgentKey(backend, ada, "soon revoked");
+    await backend.fetch(`/api/agent-keys/${agentKey.id}`, { method: "DELETE", headers: { cookie: ada.cookie } });
+    const run = await cli(["notes", "list", "--json"], { env: { APP_AGENT_KEY: key } });
+    expect(run.code).toBe(4);
+    expect(run.stdout).toEqual([]);
+    expect(run.stderr.join("\n")).toContain("The agent key was rejected");
+    expectNoKey(run, key);
+  });
+
+  test("plain http is refused for anything but localhost, before any request", async () => {
+    const run = await cli(["whoami", "--url", "http://example.com"], { env: { APP_AGENT_KEY: adaKey } });
+    expect(run.code).toBe(2);
+    expect(run.stderr.join("\n")).toContain("https");
+    expect(run.requests).toHaveLength(0);
+  });
+
+  test("a URL carrying credentials is refused without echoing them", async () => {
+    const run = await cli(["whoami", "--url", "https://user:example-password@backend.test"]);
+    expect(run.code).toBe(2);
+    expect(run.stderr.join("\n")).not.toContain("example-password");
+    expect(run.requests).toHaveLength(0);
+  });
+});

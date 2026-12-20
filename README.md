@@ -147,8 +147,13 @@ concept) are answered in [docs/faq.md](docs/faq.md).
   `@proof/backend/contract` and derives its typed client from them: no
   hand-written URLs, no response decoding.
 - **Demo resource** ("notes"): rows in D1, optional attachments as private R2
-  objects, every endpoint owner-scoped by the session user id. Sign in at
+  objects, every endpoint owner-scoped by the current user's id. Sign in at
   `/login`, then use `/demo`.
+- **Agent doors**: every resource agents operate is also a set of MCP tools
+  (`/api/mcp`) and CLI commands (`apps/cli`), calling the same domain code
+  as the HTTP endpoints, authenticated with agent keys made at
+  `/agent-keys`. The API reference is generated from the contract at
+  `/api/docs`. See [Agents](#agents).
 
 ## Authentication and email
 
@@ -173,6 +178,55 @@ Never point a live send at a fake or placeholder address (`test.local`,
 `example.com`, invented inboxes): bounces permanently damage the sending
 domain's reputation. When testing real delivery, use an inbox you control
 and verify it first under Email Routing > Destination addresses.
+
+## Agents
+
+Agents and scripts reach the app through three doors, each acting as one
+account: an MCP endpoint, a CLI, and the HTTP API. All three call the same
+domain code, so they see exactly what that account sees.
+
+1. **Create a key.** Sign in, open **Agent keys** (`/agent-keys`), name a
+   key and create it. Copy it then: it is shown once, and only a hash is
+   stored. Revoke it on the same page; the next request with it is a 401.
+   Keys work on notes (and every resource agents operate), never on keys,
+   the profile or billing: those stay behind the browser session.
+
+2. **Connect an MCP client** (Streamable HTTP, the key as a bearer token):
+
+   ```sh
+   claude mcp add --transport http my-app https://<your-host>/api/mcp \
+     --header "Authorization: Bearer <key>"
+   ```
+
+   The tools list, show, create and delete notes. Images are HTTP and CLI
+   only: a tool call carries JSON, not files.
+
+3. **Use the CLI** from a clone:
+
+   ```sh
+   bun run cli login --url https://<your-host>   # paste the key at the hidden prompt, or pipe it on stdin
+   bun run cli whoami
+   bun run cli notes list
+   bun run cli notes create --title "Hello" --body "From the terminal" --image ./photo.png
+   bun run cli notes show <id> --json
+   bun run cli notes delete <id>
+   bun run cli logout
+   ```
+
+   `login` checks the key against the site, then saves it in
+   `~/.config/app-cli/config.json` (mode 0600). `APP_URL` and
+   `APP_AGENT_KEY` take the place of the saved login (CI, scripts), and
+   `--url` beats both. `--json` prints the API's JSON. The CLI never prints
+   the key.
+
+4. **Call the API directly.** The reference is at `/api/docs` (Scalar),
+   the OpenAPI document at `/api/openapi.json`, both generated from the
+   contract. Send `Authorization: Bearer <key>`.
+
+Every preview has its own doors: the PR comment lists the preview's MCP
+and docs URLs. Keys are per stage, like everything else, so a preview key
+never works on production. Adding a resource? `AGENTS.md` has the
+checklist: every resource ships its endpoints, tools and commands together.
 
 ## Addresses and stages
 
@@ -239,7 +293,7 @@ hostname, and capture-only email; only `prod` sends real email.
 ## Verification gate
 
 ```sh
-bun run check    # lint + typecheck (iac, backend, web) + format + build
+bun run check    # lint + typecheck (iac, backend, web, cli) + format + test + build
 ```
 
 ## Continuous deployment
@@ -248,7 +302,8 @@ Two GitHub Actions workflows ship with the template (`.github/workflows/`),
 plus one merge blocker:
 
 - **PR preview**: every pull request deploys a fully isolated `pr-<n>` stage
-  (own Workers, D1, R2; email captured) and posts the preview URL on the PR.
+  (own Workers, D1, R2; email captured) and posts the preview URL on the PR,
+  with its MCP and API docs URLs.
   Closing the PR destroys the stage, and the destroy job refuses any
   non-`pr-*` stage.
 - **Prod CD**: merges to `main` deploy production, migrations riding the
@@ -306,10 +361,11 @@ projects, two agents, one machine: no clashes.
 ```
 alchemy.run.ts        the stack: providers + state + yield the units
 website.ts            the frontend deploy unit (rootDir apps/web)
-apps/backend/         the private Worker (contracts, views, domain, controllers, db, migrations)
+apps/backend/         the private Worker (contracts, views, domain, controllers, tools, db, migrations)
 apps/backend/config/  the infra room: D1/R2/bucket declarations + tags, stage switches,
                       auth options, dev-port + domain derivation (route manifest: inline in worker.ts)
 apps/web/             the public site (routes, typed client, auth gate)
+apps/cli/             the CLI (effect/cli, typed client from the contract): bun run cli
 docs/faq.md           the decisions ledger, question-shaped
 patches/              better-auth + kysely D1-introspection fixes (bun patchedDependencies)
 scripts/wt.ts         the worktree helper

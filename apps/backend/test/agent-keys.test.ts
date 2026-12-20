@@ -1,0 +1,137 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import * as Effect from "effect/Effect";
+import { AgentKeyPrefix, hashAgentKey } from "../src/domain/agent-keys.ts";
+import { createAgentKey, makeTestBackend, type TestBackend, type TestUser } from "./support/backend.ts";
+
+/**
+ * Agent keys: made from a browser session only, shown once, stored as a
+ * SHA-256 hash, resolved to the same user the session resolves to, and
+ * rejected uniformly (401) when unknown or revoked, with failed attempts
+ * counted against the auth rate limit.
+ */
+
+let backend: TestBackend;
+let ada: TestUser;
+
+beforeAll(async () => {
+  backend = await makeTestBackend();
+  ada = backend.signIn("ada@example.com", "Ada");
+});
+afterAll(() => backend.dispose());
+
+const bearer = (key: string) => ({ authorization: `Bearer ${key}` });
+
+describe("creating a key", () => {
+  test("returns the secret once and stores only its hash", async () => {
+    const created = await createAgentKey(backend, ada, "laptop");
+    expect(created.key.startsWith(AgentKeyPrefix)).toBe(true);
+    expect(created.key).toHaveLength(46);
+    expect(created.agentKey.prefix).toBe(created.key.slice(0, 11));
+
+    const row = backend.sqlite.query("SELECT * FROM agent_keys WHERE id = ?").get(created.agentKey.id) as Record<string, unknown>;
+    expect(row.key_hash).toBe(await Effect.runPromise(hashAgentKey(created.key)));
+    expect(JSON.stringify(row)).not.toContain(created.key);
+
+    const listed = await backend.fetch("/api/agent-keys", { headers: { cookie: ada.cookie } });
+    const body = await listed.text();
+    expect(listed.status).toBe(200);
+    expect(body).toContain(created.agentKey.prefix);
+    expect(body).not.toContain(created.key);
+  });
+
+  test("is session-only: an agent key cannot list, create or revoke keys", async () => {
+    const { key, agentKey } = await createAgentKey(backend, ada);
+    const list = await backend.fetch("/api/agent-keys", { headers: bearer(key) });
+    const create = await backend.fetch("/api/agent-keys", {
+      method: "POST",
+      headers: { ...bearer(key), "content-type": "application/json" },
+      body: JSON.stringify({ name: "minted by an agent" }),
+    });
+    const revoke = await backend.fetch(`/api/agent-keys/${agentKey.id}`, { method: "DELETE", headers: bearer(key) });
+    expect([list.status, create.status, revoke.status]).toEqual([401, 401, 401]);
+  });
+
+  test("rejects a blank name with the contract's ValidationError", async () => {
+    const response = await backend.fetch("/api/agent-keys", {
+      method: "POST",
+      headers: { cookie: ada.cookie, "content-type": "application/json" },
+      body: JSON.stringify({ name: "" }),
+    });
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as { _tag: string })._tag).toBe("ValidationError");
+  });
+});
+
+describe("using a key", () => {
+  test("resolves to the same user as the session", async () => {
+    const { key } = await createAgentKey(backend, ada);
+    const viaKey = await backend.fetch("/api/me", { headers: bearer(key) });
+    const viaSession = await backend.fetch("/api/me", { headers: { cookie: ada.cookie } });
+    expect(viaKey.status).toBe(200);
+    expect(await viaKey.json()).toEqual(await viaSession.json());
+    expect(await (await backend.fetch("/api/me", { headers: bearer(key) })).json()).toMatchObject({ id: ada.id, email: ada.email, name: "Ada" });
+  });
+
+  test("records when it was last used", async () => {
+    const { key, agentKey } = await createAgentKey(backend, ada);
+    const before = backend.sqlite.query("SELECT last_used_at FROM agent_keys WHERE id = ?").get(agentKey.id) as { last_used_at: number | null };
+    expect(before.last_used_at).toBeNull();
+    await backend.fetch("/api/notes", { headers: bearer(key) });
+    const after = backend.sqlite.query("SELECT last_used_at FROM agent_keys WHERE id = ?").get(agentKey.id) as { last_used_at: number | null };
+    expect(after.last_used_at).toBeNumber();
+  });
+
+  test("a revoked key is a 401, and revoking twice keeps the first timestamp", async () => {
+    const { key, agentKey } = await createAgentKey(backend, ada);
+    expect((await backend.fetch("/api/notes", { headers: bearer(key) })).status).toBe(200);
+
+    const revoked = await backend.fetch(`/api/agent-keys/${agentKey.id}`, { method: "DELETE", headers: { cookie: ada.cookie } });
+    expect(revoked.status).toBe(200);
+    const first = ((await revoked.json()) as { revokedAt: string }).revokedAt;
+    const again = await backend.fetch(`/api/agent-keys/${agentKey.id}`, { method: "DELETE", headers: { cookie: ada.cookie } });
+    expect(((await again.json()) as { revokedAt: string }).revokedAt).toBe(first);
+
+    const after = await backend.fetch("/api/notes", { headers: bearer(key) });
+    expect(after.status).toBe(401);
+    expect(await after.json()).toEqual({ _tag: "Unauthorized", message: "Unknown or revoked agent key" });
+  });
+
+  test("an unknown key reads exactly like a revoked one", async () => {
+    const response = await backend.fetch("/api/notes", { headers: bearer(`${AgentKeyPrefix}${"x".repeat(43)}`) });
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ _tag: "Unauthorized", message: "Unknown or revoked agent key" });
+  });
+
+  test("a wrong key is a 401 even with a valid session alongside it", async () => {
+    const response = await backend.fetch("/api/notes", { headers: { cookie: ada.cookie, ...bearer("ak_wrong") } });
+    expect(response.status).toBe(401);
+  });
+
+  test("someone else's key id is a uniform 404 to revoke", async () => {
+    const grace = backend.signIn("grace@example.com");
+    const { agentKey } = await createAgentKey(backend, grace);
+    const response = await backend.fetch(`/api/agent-keys/${agentKey.id}`, { method: "DELETE", headers: { cookie: ada.cookie } });
+    expect(response.status).toBe(404);
+  });
+});
+
+describe("failed attempts", () => {
+  test("count against the auth rate limit per IP: the sixth in a minute is a 429", async () => {
+    const fresh = await makeTestBackend();
+    try {
+      const attempt = () => fresh.fetch("/api/notes", { headers: { ...bearer("ak_guess"), "x-client-ip": "203.0.113.7" } });
+      const statuses: Array<number> = [];
+      for (let i = 0; i < 6; i++) statuses.push((await attempt()).status);
+      expect(statuses).toEqual([401, 401, 401, 401, 401, 429]);
+      expect(fresh.limits.get("agent-key:203.0.113.7")).toBe(6);
+
+      // A valid key is never counted, so a busy agent cannot lock itself out.
+      const user = fresh.signIn("lin@example.com");
+      const { key } = await createAgentKey(fresh, user);
+      for (let i = 0; i < 10; i++) await fresh.fetch("/api/notes", { headers: { ...bearer(key), "x-client-ip": "198.51.100.1" } });
+      expect(fresh.limits.get("agent-key:198.51.100.1")).toBeUndefined();
+    } finally {
+      await fresh.dispose();
+    }
+  });
+});
