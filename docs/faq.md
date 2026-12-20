@@ -12,7 +12,9 @@ Status: draft. Grows as decisions land.
 **How do I rename my product?**
 Set `APP_NAME` (what people read) and `APP_SLUG` (the hostname prefix) in
 `.env`, then redeploy. Every hostname re-derives; nothing in the database
-holds an absolute URL.
+holds an absolute URL. Agent keys keep working: their prefix comes from
+the stack name (`proof_ak_` for `Proof`), which a product rename never
+touches.
 
 **What is the difference between the slug, the domain, and the name?**
 A hostname has two parts: who you are and where you live. All three live
@@ -20,15 +22,18 @@ in env, because that is where a product rename happens: `APP_SLUG` is who
 you are (the hostname prefix), `ROOT_DOMAIN` is where you live (the zone),
 and `APP_NAME` is what people read. Change them in `.env`, redeploy, and
 every hostname re-derives; nothing in code or the database carries the
-old identity.
+old name or slug. Agent keys carry the stack name instead, which stays.
 
 **Why can't I rename the stack name (`STACK` in `identity.ts`)?**
 The stack name is the infrastructure's memory: the scope under which
 alchemy remembers every resource it made. Rename it and the next deploy
 finds an empty scope and builds a new, empty database and bucket beside
 the old ones. Users, sessions, rows: orphaned. It is the one literal in
-the repo; everything else derives from it or reads env. Product renames
-happen in `APP_SLUG` and `APP_NAME`, never here.
+the repo; everything else derives from it or reads env. The agent-key
+prefix derives from it (`Proof` makes `proof_ak_`), which is why a key
+can never be stranded: the prefix changes only with the stack, and a new
+stack starts with an empty database, so no issued key outlives it anyway.
+Product renames happen in `APP_SLUG` and `APP_NAME`, never here.
 
 ## The loop
 

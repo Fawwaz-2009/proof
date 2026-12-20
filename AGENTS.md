@@ -278,15 +278,17 @@ random code. When testing anything that can really send, use a
 real, verified inbox supplied at test time (env or secret), never an
 address committed to the source tree.
 
-Agent keys (`src/domain/agent-keys.ts`) are the other way in:
-`proof_ak_`, 32 random bytes in base62 and a CRC32 checksum, shaped so
+Agent keys (`src/domain/agent-keys.ts`) are the other way in: the stack
+name in lowercase and `_ak_` (`proof_ak_` for `STACK = "Proof"` in
+`identity.ts`), 32 random bytes in base62 and a CRC32 checksum, shaped so
 secret scanners can recognise a leaked one (the format is
-`src/contracts/agent-key-format.ts`; rename the prefix with the app, before
-the first key is handed out). A key is shown once at creation and stored
-as a SHA-256 (a high-entropy token needs no slow hash), with a short
-visible prefix,
-created and last-used times, an optional expiry (1 to 365 days, set at
-creation), and a revoke. Two middlewares, chosen per group:
+`src/contracts/agent-key-format.ts`). The prefix derives from STACK, the
+literal set once at clone time, so a product rename (APP_NAME, APP_SLUG)
+never strands an issued key, and there is no prefix to rename by hand. A
+key is shown once at creation and stored as a SHA-256 (a high-entropy
+token needs no slow hash), with a short visible prefix, created and
+last-used times, an optional expiry (1 to 365 days, set at creation), and
+a revoke. Two middlewares, chosen per group:
 
 - `Authenticated`: the session only. Key management, and anything you
   add like a profile, billing, or whatever grants or widens access. Its security scheme

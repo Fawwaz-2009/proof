@@ -78,9 +78,14 @@ export interface TestUser {
   readonly cookie: string;
 }
 
-export const makeTestBackend = async () => {
-  const sqlite = new Database(":memory:");
-  migrate(sqlite);
+/**
+ * The whole app over bun:sqlite with the committed migrations. `config`
+ * overrides the pinned values, as a product rename would; `sqlite` serves
+ * a database another test backend already made, so two can share one.
+ */
+export const makeTestBackend = async (options: { readonly config?: Readonly<Record<string, string>>; readonly sqlite?: Database } = {}) => {
+  const sqlite = options.sqlite ?? new Database(":memory:");
+  if (options.sqlite === undefined) migrate(sqlite);
 
   /** How many D1 clients were opened: alchemy opens one per request scope, as workerd requires. */
   const d1 = { clientsOpened: 0 };
@@ -138,7 +143,7 @@ export const makeTestBackend = async () => {
 
   // provideMerge, not provide: the layer build reads the pinned config, and
   // so does every request, because the built context is each request's base.
-  const config = ConfigProvider.layer(ConfigProvider.fromUnknown(testConfig));
+  const config = ConfigProvider.layer(ConfigProvider.fromUnknown({ ...testConfig, ...options.config }));
   const app = AppRoutesLive.pipe(Layer.provide(infrastructure), Layer.provideMerge(config));
   const { handler, dispose } = HttpRouter.toWebHandler(app, { disableLogger: process.env.BACKEND_TEST_LOGS !== "1" });
 

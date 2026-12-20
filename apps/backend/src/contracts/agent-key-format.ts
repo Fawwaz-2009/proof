@@ -1,3 +1,5 @@
+import { STACK } from "../../../../identity.ts";
+
 /**
  * What an agent key looks like, shared by the backend that mints and
  * checks keys and by the CLI, which refuses anything else before sending
@@ -9,10 +11,27 @@
  *   key from a lookalike without asking anyone, and the backend turns
  *   away a mistyped key without a query.
  *
- * Rename the prefix with the app: a key minted before the rename stops
- * matching, so rename before the first key is handed out.
+ * The prefix is the stack name, `STACK` in identity.ts, so it can never
+ * strand a key: STACK is set once at clone time, a product rename
+ * (APP_NAME, APP_SLUG) leaves it alone, and renaming it makes a new stack
+ * with an empty database, where no issued key survives anyway.
  */
-export const AgentKeyPrefix = "proof_ak_";
+
+/**
+ * The key prefix for a stack name: its letters and digits in lowercase,
+ * each run of anything else as one "_", then "_ak_". `Proof` makes
+ * `proof_ak_`.
+ */
+export const agentKeyPrefixFor = (stack: string) => {
+  const name = stack
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_|_$/g, "");
+  if (name === "") throw new Error(`The stack name "${stack}" has no letters or digits to start an agent key with.`);
+  return `${name}_ak_`;
+};
+
+export const AgentKeyPrefix = agentKeyPrefixFor(STACK);
 
 const alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 /** 62^43 > 2^256: 43 characters hold 32 bytes. */

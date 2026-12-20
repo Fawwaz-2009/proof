@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as Effect from "effect/Effect";
+import { STACK } from "../../../identity.ts";
+import { agentKeyPrefixFor } from "../src/contracts/agent-key-format.ts";
 import { AgentKeyLength, AgentKeyPrefix, isWellFormedAgentKey } from "../src/contracts/index.ts";
 import { generateAgentKey, hashAgentKey } from "../src/domain/agent-keys.ts";
 import { crossSiteWriteMessage } from "../src/middlewares/authentication.ts";
 import { createAgentKey, makeTestBackend, type TestBackend, type TestUser } from "./support/backend.ts";
-import { mcpPost } from "./support/mcp.ts";
+import { mcpPost, rpcResult } from "./support/mcp.ts";
 
 /**
  * Agent keys: made from a browser session only, shown once, stored as a
@@ -150,6 +152,36 @@ describe("using a key", () => {
     const { agentKey } = await createAgentKey(backend, grace);
     const response = await backend.fetch(`/api/agent-keys/${agentKey.id}`, { method: "DELETE", headers: { cookie: ada.cookie } });
     expect(response.status).toBe(404);
+  });
+});
+
+describe("the prefix", () => {
+  test("is the stack name in lowercase: STACK in identity.ts names every key, whatever the product is called", () => {
+    expect(AgentKeyPrefix).toBe(agentKeyPrefixFor(STACK));
+    expect(agentKeyPrefixFor("Proof")).toBe("proof_ak_");
+    expect(agentKeyPrefixFor("Acme Tools")).toBe("acme_tools_ak_");
+    expect(agentKeyPrefixFor("-My--App2-")).toBe("my_app2_ak_");
+    expect(() => agentKeyPrefixFor("--")).toThrow();
+  });
+
+  test("never strands a key: one minted before a product rename (APP_NAME, APP_SLUG, ROOT_DOMAIN) still works after it", async () => {
+    const { key } = await createAgentKey(backend, ada, "before the rename");
+    // The same database, served as the renamed product.
+    const renamed = await makeTestBackend({ sqlite: backend.sqlite, config: { APP_NAME: "Renamed App", APP_SLUG: "renamed", ROOT_DOMAIN: "renamed.example" } });
+    try {
+      const initialize = {
+        jsonrpc: "2.0",
+        id: 0,
+        method: "initialize",
+        params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } },
+      };
+      expect((await rpcResult(await mcpPost(renamed, key, initialize))).result.serverInfo.name).toBe("Renamed App");
+      const me = await renamed.fetch("/api/me", { headers: bearer(key) });
+      expect(me.status).toBe(200);
+      expect(await me.json()).toMatchObject({ id: ada.id, credential: { _tag: "AgentKey", name: "before the rename" } });
+    } finally {
+      await renamed.dispose();
+    }
   });
 });
 
