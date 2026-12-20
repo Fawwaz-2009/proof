@@ -10,18 +10,34 @@ import { AgentKeys } from "../domain/agent-keys.ts";
 
 /**
  * A write that would ride the browser session from anywhere but the
- * site's own pages. Browsers send Sec-Fetch-Site with every request, and a
- * page on another host of the same site (a preview, say) or on any other
- * site can send a simple POST that carries the SameSite=Lax cookie, with
- * no preflight. Such a write is refused before the session is consulted.
- * Reads, and requests without the header (agents, the CLI, browsers too
- * old to send it), are unaffected; agent keys never reach this check,
- * since no other page can attach one.
+ * site's own pages. A page on another host of the same site (a preview,
+ * say) or on any other site can send a simple POST that carries the
+ * SameSite=Lax cookie, with no preflight. Browsers say where a request
+ * comes from in Sec-Fetch-Site; a browser too old to send it (Safari
+ * before 16.4) still sends Origin with a write, and then the Origin's host
+ * must be the request's own. Such a write is refused before the session
+ * is consulted. Reads, and requests with neither header (agents, the
+ * CLI), are unaffected; agent keys never reach this check, since no other
+ * page can attach one.
  */
 const isCrossSiteWrite = (request: HttpServerRequest) => {
   if (request.method === "GET" || request.method === "HEAD") return false;
   const site = request.headers["sec-fetch-site"];
-  return site !== undefined && site !== "same-origin";
+  if (site !== undefined) return site !== "same-origin";
+  const origin = request.headers["origin"];
+  if (origin === undefined) return false;
+  // The website forwards /api/* with the browser's own URL, so its host is the one the page addressed.
+  const from = hostOf(origin);
+  return from === undefined || from !== (hostOf(request.originalUrl) ?? request.headers["host"]);
+};
+
+/** A URL's host and port, or undefined for what is not a URL, like the opaque Origin "null". */
+const hostOf = (url: string) => {
+  try {
+    return new URL(url).host;
+  } catch {
+    return undefined;
+  }
 };
 
 export const crossSiteWriteMessage = "A write from another site cannot use the browser session.";

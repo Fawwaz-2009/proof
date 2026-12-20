@@ -93,9 +93,24 @@ describe("every write", () => {
     }
   });
 
-  test("takes the session from the site's own pages, and from clients that send no Sec-Fetch-Site", async () => {
+  test("refuses it too when a browser too old for Sec-Fetch-Site names another host in Origin", async () => {
+    const own = new URL(backend.origin);
+    const elsewhere = ["http://another-preview.localhost", `${own.protocol}//${own.host}.example`, `${own.protocol}//${own.hostname}:8080`, "null"];
     for (const endpoint of writes) {
-      const fromOwnPages: ReadonlyArray<Record<string, string>> = [{ cookie: ada.cookie, "sec-fetch-site": "same-origin" }, { cookie: ada.cookie }];
+      for (const origin of elsewhere) {
+        const { status, body } = await unauthorized(await call(endpoint, { cookie: ada.cookie, origin }));
+        expect([endpoint.identifier, origin, status, body.message]).toEqual([endpoint.identifier, origin, 401, crossSiteWriteMessage]);
+      }
+    }
+  });
+
+  test("takes the session from the site's own pages, by Sec-Fetch-Site or by Origin, and from clients that send neither", async () => {
+    for (const endpoint of writes) {
+      const fromOwnPages: ReadonlyArray<Record<string, string>> = [
+        { cookie: ada.cookie, "sec-fetch-site": "same-origin" },
+        { cookie: ada.cookie, origin: backend.origin },
+        { cookie: ada.cookie },
+      ];
       for (const headers of fromOwnPages) {
         const response = await call(endpoint, headers);
         expect([endpoint.identifier, response.status === 401]).toEqual([endpoint.identifier, false]);
@@ -104,9 +119,12 @@ describe("every write", () => {
   });
 
   test("never applies to an agent key: no other page can attach one", async () => {
+    const fromElsewhere: ReadonlyArray<Record<string, string>> = [{ "sec-fetch-site": "cross-site" }, { origin: "http://another-preview.localhost" }];
     for (const endpoint of writes.filter((each) => agentEndpoints.includes(each))) {
-      const response = await call(endpoint, { authorization: `Bearer ${validKey}`, "sec-fetch-site": "cross-site" });
-      expect([endpoint.identifier, response.status === 401]).toEqual([endpoint.identifier, false]);
+      for (const from of fromElsewhere) {
+        const response = await call(endpoint, { authorization: `Bearer ${validKey}`, ...from });
+        expect([endpoint.identifier, response.status === 401]).toEqual([endpoint.identifier, false]);
+      }
     }
   });
 });

@@ -70,17 +70,16 @@ describe("creating a key", () => {
     expect(((await response.json()) as { _tag: string })._tag).toBe("ValidationError");
   });
 
-  test("cannot ride the session from another host of the site: the simple POST a preview page could send mints nothing", async () => {
+  test("cannot ride the session from another host of the site: the simple POST a preview page could send mints nothing, in browsers that send Sec-Fetch-Site and in older ones that send only Origin", async () => {
     const keys = () => backend.sqlite.query("SELECT count(*) AS count FROM agent_keys").get();
     const before = keys();
     // What a page elsewhere can send without a preflight: no Content-Type, the SameSite=Lax cookie riding along.
-    const response = await backend.fetch("/api/agent-keys", {
-      method: "POST",
-      headers: { cookie: ada.cookie, "sec-fetch-site": "same-site" },
-      body: new Blob(['{"name":"x"}']),
-    });
-    expect(response.status).toBe(401);
-    expect(await response.json()).toMatchObject({ _tag: "Unauthorized", message: crossSiteWriteMessage });
+    const fromElsewhere: ReadonlyArray<Record<string, string>> = [{ "sec-fetch-site": "same-site" }, { origin: "http://another-preview.localhost" }];
+    for (const from of fromElsewhere) {
+      const response = await backend.fetch("/api/agent-keys", { method: "POST", headers: { cookie: ada.cookie, ...from }, body: new Blob(['{"name":"x"}']) });
+      expect(response.status).toBe(401);
+      expect(await response.json()).toMatchObject({ _tag: "Unauthorized", message: crossSiteWriteMessage });
+    }
     expect(keys()).toEqual(before);
   });
 });
