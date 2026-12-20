@@ -1,18 +1,26 @@
-# After revoking "preview check" on the Agent keys page
+# After revoking "laptop" on the Agent keys page
 ## MCP with the revoked key
-$ curl -s https://proof-pr-16.fawwaz.dev/api/mcp -H 'authorization: Bearer ak_[REDACTED]' -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
+$ curl -s https://proof-pr-16.fawwaz.dev/api/mcp -H 'authorization: Bearer proof_ak_[REDACTED]' -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
     -d '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}'
 HTTP 401
 www-authenticate: Bearer realm="mcp"
-{"_tag": "Unauthorized", "message": "Unknown or revoked agent key"}
+{"_tag": "Unauthorized", "message": "Unknown, revoked or expired agent key"}
 
 (check exit 0)
 ## CLI with the revoked key (still saved by login)
 $ bun run cli notes list
-The agent key was rejected (Unknown or revoked agent key). Create a new one on the Agent keys page, then run login.
+The agent key was rejected (Unknown, revoked or expired agent key). Create a new one on the Agent keys page, then run login.
 (exit 4)
 
-## Key management is session-only: user B's (valid) key cannot list keys
-$ curl -s https://proof-pr-16.fawwaz.dev/api/agent-keys -H 'authorization: Bearer ak_[REDACTED: B]'
+## Key management is session-only: user B's valid key cannot list keys
+$ curl -s https://proof-pr-16.fawwaz.dev/api/agent-keys -H 'authorization: Bearer proof_ak_[REDACTED: B]'
 {"_tag":"Unauthorized","message":"Authentication required"}
 HTTP 401
+
+## A write that rides the browser session from another page of the site is refused (user B's session)
+$ curl -s -X POST https://proof-pr-16.fawwaz.dev/api/agent-keys -H 'cookie: better-auth.session_token=[REDACTED: B]' -H 'sec-fetch-site: same-site' -H 'content-type: text/plain' -d '{"name":"planted"}'
+{"_tag":"Unauthorized","message":"A write from another site cannot use the browser session."}
+HTTP 401
+
+$ curl -s https://proof-pr-16.fawwaz.dev/api/agent-keys -H 'cookie: better-auth.session_token=[REDACTED: B]'      # B's keys afterwards: no "planted"
+1 key(s): 'second user'

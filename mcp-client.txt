@@ -1,0 +1,10 @@
+$ claude mcp add --transport http proof-pr16-throwaway https://proof-pr-16.fawwaz.dev/api/mcp --header "Authorization: Bearer proof_ak_[REDACTED]"
+Added HTTP MCP server proof-pr16-throwaway with URL: https://proof-pr-16.fawwaz.dev/api/mcp to local config
+Headers: {
+  "Authorization": "[REDACTED]"
+}
+File modified: <throwaway CLAUDE_CONFIG_DIR>/.claude.json [project: <throwaway project directory>]
+$ claude mcp list
+Checking MCP server health…
+
+proof-pr16-throwaway: https://proof-pr-16.fawwaz.dev/api/mcp (HTTP) - ✔ Connected
