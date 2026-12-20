@@ -285,7 +285,9 @@ created and last-used times, an optional expiry (1 to 365 days, set at
 creation), and a revoke. Two middlewares, chosen per group:
 
 - `Authenticated`: the session only. Key management, the profile,
-  billing, and anything that grants or widens access.
+  billing, and anything that grants or widens access. Its security scheme
+  is the session cookie, so the API docs say so; the cookie is not read
+  by that declaration: Better Auth still resolves the session.
 - `AgentAuthenticated`: `Authorization: Bearer <key>`, or the session
   when no key is sent, both providing the same `CurrentUser`. A presented
   key never falls back to the session. Unknown, revoked and expired keys

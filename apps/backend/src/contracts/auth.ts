@@ -39,14 +39,32 @@ export class Caller extends Schema.Class<Caller>("Caller")({
 export class Unauthorized extends Schema.TaggedError<Unauthorized>()("Unauthorized", { message: Schema.String }, { httpApiStatus: 401 }) {}
 
 /**
+ * The cookie Better Auth keeps the session in, as deployed stages set it
+ * (no `__Secure-` prefix: the auth config derives the protocol per
+ * request). The API docs name it; nothing reads it by this name: Better
+ * Auth resolves the session from the request's own cookies.
+ */
+export const SessionCookieName = "better-auth.session_token";
+
+/**
  * Browser session only. Key management, the profile, and anything like
  * billing stay behind this one: an agent key can never mint, list or
- * revoke keys.
+ * revoke keys. The session cookie is declared as a security scheme so the
+ * API docs say how these endpoints authenticate; the session is still
+ * resolved by Better Auth, which verifies the cookie's signature.
  */
 export class Authenticated extends HttpApiMiddleware.Service<Authenticated, { provides: CurrentUser | CurrentCredential; requires: Alchemy.RuntimeContext }>()(
   "AppApi/Authenticated",
   {
     error: Unauthorized,
+    security: {
+      session: HttpApiSecurity.apiKey({ in: "cookie", key: SessionCookieName }).pipe(
+        HttpApiSecurity.annotate(
+          OpenApi.Description,
+          "The browser session: the cookie set when you sign in on this site. Session-only endpoints take nothing else; an agent key is refused.",
+        ),
+      ),
+    },
   },
 ) {}
 

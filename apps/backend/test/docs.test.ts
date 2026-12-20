@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Validator } from "@seriousme/openapi-schema-validator";
+import { SessionCookieName } from "../src/contracts/index.ts";
 import { makeTestBackend, type TestBackend } from "./support/backend.ts";
 
 /**
@@ -46,6 +47,19 @@ describe("/api/openapi.json", () => {
     for (const operation of Object.values(document.paths["/api/agent-keys"]) as Array<{ security?: unknown }>) {
       expect(JSON.stringify(operation.security ?? [])).not.toContain("agentKey");
     }
+  });
+
+  test("documents the session cookie as the only way into session-only endpoints", () => {
+    const sessionOnly = [...Object.values(document.paths["/api/agent-keys"]), ...Object.values(document.paths["/api/agent-keys/{id}"])] as Array<{
+      security?: unknown;
+      responses: Record<string, unknown>;
+    }>;
+    expect(sessionOnly).toHaveLength(3);
+    for (const operation of sessionOnly) {
+      expect(operation.security).toEqual([{ session: [] }]);
+      expect(Object.keys(operation.responses)).toContain("401");
+    }
+    expect(document.components.securitySchemes.session).toMatchObject({ type: "apiKey", in: "cookie", name: SessionCookieName });
   });
 });
 

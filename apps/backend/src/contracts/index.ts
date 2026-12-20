@@ -32,7 +32,7 @@ export {
   RevokeAgentKey,
 } from "./agent-keys.ts";
 export { MeApi, Whoami } from "./me.ts";
-export { AgentAuthenticated, Authenticated, Caller, Credential, CurrentCredential, CurrentUser, SessionUser, Unauthorized } from "./auth.ts";
+export { AgentAuthenticated, Authenticated, Caller, Credential, CurrentCredential, CurrentUser, SessionCookieName, SessionUser, Unauthorized } from "./auth.ts";
 export { SchemaErrorHandler, ValidationError } from "./validation.ts";
 
 export class AppApi extends HttpApi.make("app")
