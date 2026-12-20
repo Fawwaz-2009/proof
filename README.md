@@ -182,55 +182,22 @@ and verify it first under Email Routing > Destination addresses.
 ## Agents
 
 Agents and scripts reach the app through three doors, each acting as one
-account: an MCP endpoint, a CLI, and the HTTP API. All three call the same
-domain code, so they see exactly what that account sees.
+account: an MCP endpoint (`/api/mcp`), a CLI (`bun run cli --help`), and
+the HTTP API (reference at `/api/docs`, generated from the contract). All
+three call the same domain code, so they see exactly what that account
+sees.
 
-1. **Create a key.** Sign in, open **Agent keys** (`/agent-keys`), name a
-   key, choose when it expires (never, or 7 days to a year) and create it.
-   Copy it then: it is shown once, and only a hash is stored. Revoke it on
-   the same page; the next request with it is a 401, as after it expires.
-   Keys work on notes (and every resource agents operate), never on keys,
-   the profile or billing: those stay behind the browser session.
+Sign in and open **Agent keys** (`/agent-keys`) to create a key: it is
+shown once, can expire, and stops working on the next request once
+revoked. The page shows how to connect each door with it. Keys work on
+the resources agents operate, never on keys or on anything like a profile
+or billing you add: those stay behind the browser session. Keys are per
+stage, so a preview key never works on production, and each preview's PR
+comment lists its MCP and docs URLs.
 
-2. **Connect an MCP client** (Streamable HTTP, the key as a bearer token):
-
-   ```sh
-   claude mcp add --transport http my-app https://<your-host>/api/mcp \
-     --header "Authorization: Bearer <key>"
-   ```
-
-   The tools list, show, create and delete notes. Images are HTTP and CLI
-   only: a tool call carries JSON, not files.
-
-3. **Use the CLI** from a clone:
-
-   ```sh
-   bun run cli login --url https://<your-host>   # paste the key at the hidden prompt, or pipe it on stdin
-   bun run cli whoami
-   bun run cli notes list
-   bun run cli notes create --title "Hello" --body "From the terminal" --image ./photo.png
-   bun run cli notes show <id> --json
-   bun run cli notes delete <id>
-   bun run cli logout
-   ```
-
-   `login` checks the key against the site, then saves it in
-   `~/.config/app-cli/config.json` (mode 0600). `APP_URL` and
-   `APP_AGENT_KEY` take the place of the saved login (CI, scripts), and
-   `--url` beats both. A key only ever goes to its own site: the
-   environment's to the one `APP_URL` names, a saved one to the site it
-   was saved for. A `--url` anywhere else uses the key saved for that site
-   or stops before sending anything. `--json` prints the API's JSON. The
-   CLI never prints the key.
-
-4. **Call the API directly.** The reference is at `/api/docs` (Scalar),
-   the OpenAPI document at `/api/openapi.json`, both generated from the
-   contract. Send `Authorization: Bearer <key>`.
-
-Every preview has its own doors: the PR comment lists the preview's MCP
-and docs URLs. Keys are per stage, like everything else, so a preview key
-never works on production. Adding a resource? `AGENTS.md` has the
-checklist: every resource ships its endpoints, tools and commands together.
+How the doors are built and tested, and the checklist for adding a
+resource, are in [AGENTS.md](AGENTS.md#agent-doors-every-resource-ships-three);
+the reasons behind them are in [docs/faq.md](docs/faq.md#agents).
 
 ## Addresses and stages
 

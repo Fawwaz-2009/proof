@@ -47,9 +47,9 @@ export class Unauthorized extends Schema.TaggedError<Unauthorized>()("Unauthoriz
 export const SessionCookieName = "better-auth.session_token";
 
 /**
- * Browser session only. Key management, the profile, and anything like
- * billing stay behind this one: an agent key can never mint, list or
- * revoke keys. The session cookie is declared as a security scheme so the
+ * Browser session only. Key management, and anything like a profile or
+ * billing you add, stay behind this one: an agent key can never mint, list
+ * or revoke keys. The session cookie is declared as a security scheme so the
  * API docs say how these endpoints authenticate; the session is still
  * resolved by Better Auth, which verifies the cookie's signature.
  */

@@ -104,8 +104,8 @@ export const unknownAgentKeyMessage = "Unknown, revoked or expired agent key";
 /**
  * Session-only authentication: resolves the Better Auth session per
  * request and runs the rest of it as that user, with a session
- * credential, or fails 401. Key management and the profile sit behind
- * this one. The cookie the contract declares for the docs is not read
+ * credential, or fails 401. Key management (and anything like a profile
+ * you add) sits behind this one. The cookie the contract declares for the docs is not read
  * here: Better Auth reads and verifies its own.
  */
 export const AuthenticatedLive = Layer.effect(

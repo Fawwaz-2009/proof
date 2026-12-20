@@ -288,8 +288,8 @@ visible prefix,
 created and last-used times, an optional expiry (1 to 365 days, set at
 creation), and a revoke. Two middlewares, chosen per group:
 
-- `Authenticated`: the session only. Key management, the profile,
-  billing, and anything that grants or widens access. Its security scheme
+- `Authenticated`: the session only. Key management, and anything you
+  add like a profile, billing, or whatever grants or widens access. Its security scheme
   is the session cookie, so the API docs say so; the cookie is not read
   by that declaration: Better Auth still resolves the session.
 - `AgentAuthenticated`: `Authorization: Bearer <key>`, or the session
@@ -428,11 +428,12 @@ never through `Effect.runPromise` on the typed client inside a component:
   `select` decodes it, so rows and errors cross SSR as class instances.
   Never strip prototypes by hand. Verified by
   `apps/web/test/contract.test.ts` (bun test).
-- Route loaders warm the cache and return nothing:
-  `await queryClient.query(...)`, never `return`. `query()` applies
-  `select`, so its value holds class instances, and SSR cannot serialize
-  those as loader data. The page renders on the server, then hydration
-  fails and it goes blank.
+- Route loaders warm the cache and return nothing but plain JSON:
+  `await queryClient.query(...)`, never `return` its value. `query()`
+  applies `select`, so its value holds class instances, and SSR cannot
+  serialize those as loader data. The page renders on the server, then
+  hydration fails and it goes blank. A plain value only the server knows
+  (the agent-keys page returns the site's origin) is fine.
 - A mutation's `onSuccess` also runs for declared failures: check
   `Result.isSuccess` before resetting a form or invalidating.
 

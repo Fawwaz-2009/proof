@@ -142,8 +142,9 @@ surface to secure and test, and clients implement the dance unevenly. A
 key costs the person one copy and paste, is revoked per agent from the
 Agent keys page, and asks a fresh clone for no new credential or setup
 step. What a key cannot do is scope itself: it acts as the account on
-every resource agents operate, and never on keys, the profile or billing,
-which stay behind the browser session. When the app needs third-party
+every resource agents operate, and never on keys or on anything like a
+profile or billing you add, which stay behind the browser session. When
+the app needs third-party
 clients acting for people who never see a key, OAuth is the upgrade, and
 it plugs into one place: the `AgentAuthenticated` middleware, which turns
 a credential into the current user.
@@ -151,16 +152,14 @@ a credential into the current user.
 **Why do agent keys have no scopes?**
 Because nothing needs them yet, and every scope is a rule each door must
 honor. A key acts as its owner on the resources agents operate and on
-nothing else: keys, the profile and billing stay behind the browser
-session, so a leaked key cannot mint another or lock the owner out. What
-bounds a leak today is revocation, an optional expiry, and keys that never
-work on another stage. The room for scopes is already there. Every request
-carries `CurrentCredential` (which key, or the session), so code can tell
-callers apart. And every door resolves a key through one function,
-`agentKeyOwner` in `src/middlewares/authentication.ts`. A scope check goes
-there: the door passes the operation it is about to run (the endpoint; a
-tool is cut from one and shares its name), and a key without the scope is
-refused before the domain runs.
+nothing else: keys, and anything like a profile or billing you add, stay
+behind the browser session, so a leaked key cannot mint another or lock
+the owner out. What bounds a leak today is revocation, an optional expiry,
+keys that never work on another stage, and a format secret scanners
+recognise. The room for scopes is already there: every door resolves a
+key through one function, `agentKeyOwner`
+(`src/middlewares/authentication.ts`), and that is where a scope check
+goes, before the domain runs.
 
 **Why does MCP live in the backend Worker?**
 Because the tools must call the domain, and the domain lives there, built
@@ -201,15 +200,18 @@ endpoint's success schema. What stays hand-written is what generates
 badly: which domain method a tool calls (generating it means calling the
 app over HTTP from inside itself, or reaching into the controllers), and
 how a command reads and prints (a generated CLI takes `--payload-title`
-and prints raw JSON). Per resource that is a 30-line tools file and a
-100-line commands file, copied from notes, plus one line in each index.
+and prints raw JSON). Per resource that is a tools file of about 30 lines and a
+commands file of about 60, copied from notes, plus one line in each index.
 
 **Are the API docs public on production?**
 Yes, on every stage. They render the contract, which the website's
 browser bundle already ships, so hiding them would hide nothing anyone
 cannot read from the JavaScript. They show shapes, never data: every
 operation still needs an agent key or a session, and the page holds no
-credentials (to try a request, you paste your own key). Public docs are
+credentials (to try a request, you paste your own key). The page is served
+on the session's origin, so its one script, Scalar from jsDelivr, is
+pinned by an integrity hash: the browser runs those bytes or none. Public
+docs are
 what make an integration self-serve: point a person or an agent at
 `/api/docs` and they can build against it. If an app ever adds endpoints
 whose existence is itself sensitive, gate the docs routes on the session
