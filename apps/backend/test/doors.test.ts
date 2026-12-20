@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as Context from "effect/Context";
 import { type HttpApiEndpoint, OpenApi } from "effect/http-api";
 import { AgentAuthenticated, AppApi, Authenticated } from "../src/contracts/index.ts";
-import { unknownAgentKeyMessage } from "../src/middlewares/authentication.ts";
+import { crossSiteWriteMessage, unknownAgentKeyMessage } from "../src/middlewares/authentication.ts";
 import { AppToolkit } from "../src/tools/index.ts";
 import { createAgentKey, makeTestBackend, type TestBackend, type TestUser } from "./support/backend.ts";
 import { rpcResult, statelessRequest } from "./support/mcp.ts";
@@ -17,6 +17,7 @@ import { rpcResult, statelessRequest } from "./support/mcp.ts";
 const endpoints: ReadonlyArray<HttpApiEndpoint.Top> = Object.values(AppApi.groups).flatMap((group) => Object.values(group.endpoints));
 const agentEndpoints = endpoints.filter((endpoint) => endpoint.middlewares.has(AgentAuthenticated));
 const sessionEndpoints = endpoints.filter((endpoint) => endpoint.middlewares.has(Authenticated));
+const writes = endpoints.filter((endpoint) => endpoint.method !== "GET" && endpoint.method !== "HEAD");
 
 let backend: TestBackend;
 let ada: TestUser;
@@ -77,6 +78,35 @@ describe("every session-only endpoint", () => {
     for (const endpoint of sessionEndpoints) {
       const { status } = await unauthorized(await call(endpoint, { authorization: `Bearer ${validKey}` }));
       expect([endpoint.identifier, status]).toEqual([endpoint.identifier, 401]);
+    }
+  });
+});
+
+describe("every write", () => {
+  test("refuses the browser session when the request comes from another site, or from no page at all", async () => {
+    expect(writes.length).toBeGreaterThan(0);
+    for (const endpoint of writes) {
+      for (const site of ["same-site", "cross-site", "none"]) {
+        const { status, body } = await unauthorized(await call(endpoint, { cookie: ada.cookie, "sec-fetch-site": site }));
+        expect([endpoint.identifier, site, status, body.message]).toEqual([endpoint.identifier, site, 401, crossSiteWriteMessage]);
+      }
+    }
+  });
+
+  test("takes the session from the site's own pages, and from clients that send no Sec-Fetch-Site", async () => {
+    for (const endpoint of writes) {
+      const fromOwnPages: ReadonlyArray<Record<string, string>> = [{ cookie: ada.cookie, "sec-fetch-site": "same-origin" }, { cookie: ada.cookie }];
+      for (const headers of fromOwnPages) {
+        const response = await call(endpoint, headers);
+        expect([endpoint.identifier, response.status === 401]).toEqual([endpoint.identifier, false]);
+      }
+    }
+  });
+
+  test("never applies to an agent key: no other page can attach one", async () => {
+    for (const endpoint of writes.filter((each) => agentEndpoints.includes(each))) {
+      const response = await call(endpoint, { authorization: `Bearer ${validKey}`, "sec-fetch-site": "cross-site" });
+      expect([endpoint.identifier, response.status === 401]).toEqual([endpoint.identifier, false]);
     }
   });
 });

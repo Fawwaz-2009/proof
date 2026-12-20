@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as Effect from "effect/Effect";
 import { AgentKeyPrefix, hashAgentKey } from "../src/domain/agent-keys.ts";
+import { crossSiteWriteMessage } from "../src/middlewares/authentication.ts";
 import { createAgentKey, makeTestBackend, type TestBackend, type TestUser } from "./support/backend.ts";
 import { mcpPost } from "./support/mcp.ts";
 
@@ -64,6 +65,20 @@ describe("creating a key", () => {
     });
     expect(response.status).toBe(400);
     expect(((await response.json()) as { _tag: string })._tag).toBe("ValidationError");
+  });
+
+  test("cannot ride the session from another host of the site: the simple POST a preview page could send mints nothing", async () => {
+    const keys = () => backend.sqlite.query("SELECT count(*) AS count FROM agent_keys").get();
+    const before = keys();
+    // What a page elsewhere can send without a preflight: no Content-Type, the SameSite=Lax cookie riding along.
+    const response = await backend.fetch("/api/agent-keys", {
+      method: "POST",
+      headers: { cookie: ada.cookie, "sec-fetch-site": "same-site" },
+      body: new Blob(['{"name":"x"}']),
+    });
+    expect(response.status).toBe(401);
+    expect(await response.json()).toMatchObject({ _tag: "Unauthorized", message: crossSiteWriteMessage });
+    expect(keys()).toEqual(before);
   });
 });
 
@@ -169,7 +184,10 @@ describe("expiry", () => {
 });
 
 describe("failed attempts", () => {
-  test("count against the auth rate limit per IP: the sixth in a minute is a 429", async () => {
+  // The harness's limiter is a strict stand-in: this checks what the app
+  // counts and how it answers, not what Cloudflare's best-effort counter
+  // does at the edge (see config/rate-limit.ts).
+  test("count against the auth rate limit per IP: past the limit, the answer is a 429", async () => {
     const fresh = await makeTestBackend();
     try {
       const attempt = () => fresh.fetch("/api/notes", { headers: { ...bearer("ak_guess"), "x-client-ip": "203.0.113.7" } });

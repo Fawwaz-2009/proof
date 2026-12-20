@@ -9,16 +9,36 @@ import { AgentAuthenticated, Authenticated, type Credential, CurrentCredential, 
 import { AgentKeys } from "../domain/agent-keys.ts";
 
 /**
+ * A write that would ride the browser session from anywhere but the
+ * site's own pages. Browsers send Sec-Fetch-Site with every request, and a
+ * page on another host of the same site (a preview, say) or on any other
+ * site can send a simple POST that carries the SameSite=Lax cookie, with
+ * no preflight. Such a write is refused before the session is consulted.
+ * Reads, and requests without the header (agents, the CLI, browsers too
+ * old to send it), are unaffected; agent keys never reach this check,
+ * since no other page can attach one.
+ */
+const isCrossSiteWrite = (request: HttpServerRequest) => {
+  if (request.method === "GET" || request.method === "HEAD") return false;
+  const site = request.headers["sec-fetch-site"];
+  return site !== undefined && site !== "same-origin";
+};
+
+export const crossSiteWriteMessage = "A write from another site cannot use the browser session.";
+
+/**
  * The Better Auth session behind the current request, as the user it
  * belongs to, or a 401. Consumes the `Auth` service (provided by
  * `Auth.Live`) and, per call, the request's RuntimeContext, which the
- * contract declares via `requires`.
+ * contract declares via `requires`. Both middlewares resolve the session
+ * through it, so the cross-site check holds wherever a session is used.
  */
 const sessionUser = Effect.gen(function* () {
   const auth = yield* Auth;
 
   return Effect.gen(function* () {
     const request = yield* HttpServerRequest;
+    if (isCrossSiteWrite(request)) return yield* new Unauthorized({ message: crossSiteWriteMessage });
     const session = yield* auth.getSession(new Headers(request.headers)).pipe(Effect.orDie);
 
     if (!session?.user) {

@@ -299,6 +299,14 @@ creation), and a revoke. Two middlewares, chosen per group:
 
 `/api/mcp` takes keys only, never the session.
 
+A write (anything but GET and HEAD) that rides the session must come from
+the site's own pages: when the browser's `Sec-Fetch-Site` says anything
+but `same-origin`, both middlewares refuse it with a 401 before the
+session is consulted. A page on another host of the same site (every
+preview is one) could otherwise send a simple POST that carries the
+SameSite=Lax cookie. Requests without the header, and every agent-key
+request, are unaffected.
+
 Every door also provides `CurrentCredential`: the session, or the agent
 key (id, name, prefix) the request carried, and stamps it on the
 request's log lines. Domain code that must tell callers apart, say for an
