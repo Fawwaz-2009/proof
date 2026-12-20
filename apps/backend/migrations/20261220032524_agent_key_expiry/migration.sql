@@ -1,0 +1,1 @@
+ALTER TABLE `agent_keys` ADD `expires_at` integer;

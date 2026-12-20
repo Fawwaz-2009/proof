@@ -5,20 +5,31 @@
  * the hash only has to be one-way. Management methods are owner-scoped by
  * the session's `CurrentUser`; `authenticate` is the one method that runs
  * before anyone is known, and it resolves a presented key to its owner.
+ * A key can expire: set once at creation, enforced on every use.
  */
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, or, sql } from "drizzle-orm";
 import { Context, Effect, Layer, Option } from "effect";
 import { HttpApiError } from "effect/http-api";
 import { AppDatabase } from "../../config/database/index.ts";
 import { AuthUser } from "../../config/database/auth-tables.ts";
 import { AgentKey } from "../../config/database/schema.ts";
 import { CreatedAgentKey } from "../contracts/agent-keys.ts";
-import { CurrentUser, SessionUser } from "../contracts/auth.ts";
+import { type Credential, CurrentUser, SessionUser } from "../contracts/auth.ts";
 import { buildAgentKeyView } from "../views/agent-keys.builder.ts";
 
 export interface CreateAgentKeyInput {
   readonly name: string;
+  /** Days until the key stops working; absent for a key that never expires. */
+  readonly expiresInDays?: number | undefined;
 }
+
+/** A presented key that resolved: its owner, and which key it was. */
+export interface AgentKeyOwner {
+  readonly user: SessionUser;
+  readonly credential: Extract<Credential, { readonly _tag: "AgentKey" }>;
+}
+
+const dayMs = 86_400_000;
 
 /** Every key starts with this, so people (and secret scanners) can recognize one. */
 export const AgentKeyPrefix = "ak_";
@@ -63,9 +74,10 @@ const makeAgentKeys = Effect.gen(function* () {
         const user = yield* CurrentUser;
         const key = generateAgentKey();
         const keyHash = yield* hashAgentKey(key);
+        const expiresAt = input.expiresInDays === undefined ? null : new Date(Date.now() + input.expiresInDays * dayMs);
         const rows = yield* db
           .insert(AgentKey)
-          .values({ id: crypto.randomUUID(), userId: user.id, name: input.name, prefix: key.slice(0, visibleLength), keyHash })
+          .values({ id: crypto.randomUUID(), userId: user.id, name: input.name, prefix: key.slice(0, visibleLength), keyHash, expiresAt })
           .returning()
           .pipe(Effect.orDie);
         return new CreatedAgentKey({ agentKey: buildAgentKeyView(rows[0]!), key });
@@ -87,26 +99,39 @@ const makeAgentKeys = Effect.gen(function* () {
       }),
 
     /**
-     * The owner of a presented key, or None when the key is unknown or
-     * revoked: the two are indistinguishable to the caller on purpose.
+     * The owner of a presented key and which key it was, or None when the
+     * key is unknown, revoked or expired: the three are indistinguishable
+     * to the caller on purpose.
      */
     authenticate: (key: string) =>
       Effect.gen(function* () {
-        if (!looksLikeKey(key)) return Option.none<SessionUser>();
+        if (!looksLikeKey(key)) return Option.none<AgentKeyOwner>();
         const keyHash = yield* hashAgentKey(key);
+        const now = new Date();
         const rows = yield* db
-          .select({ keyId: AgentKey.id, lastUsedAt: AgentKey.lastUsedAt, userId: AuthUser.id, email: AuthUser.email, name: AuthUser.name })
+          .select({
+            keyId: AgentKey.id,
+            keyName: AgentKey.name,
+            prefix: AgentKey.prefix,
+            lastUsedAt: AgentKey.lastUsedAt,
+            userId: AuthUser.id,
+            email: AuthUser.email,
+            name: AuthUser.name,
+          })
           .from(AgentKey)
           .innerJoin(AuthUser, eq(AuthUser.id, AgentKey.userId))
-          .where(and(eq(AgentKey.keyHash, keyHash), isNull(AgentKey.revokedAt)))
+          .where(and(eq(AgentKey.keyHash, keyHash), isNull(AgentKey.revokedAt), or(isNull(AgentKey.expiresAt), gt(AgentKey.expiresAt, now))))
           .limit(1)
           .pipe(Effect.orDie);
         const row = rows[0];
-        if (!row) return Option.none<SessionUser>();
-        if (row.lastUsedAt === null || Date.now() - row.lastUsedAt.getTime() >= touchIntervalMs) {
-          yield* db.update(AgentKey).set({ lastUsedAt: new Date() }).where(eq(AgentKey.id, row.keyId)).pipe(Effect.orDie);
+        if (!row) return Option.none<AgentKeyOwner>();
+        if (row.lastUsedAt === null || now.getTime() - row.lastUsedAt.getTime() >= touchIntervalMs) {
+          yield* db.update(AgentKey).set({ lastUsedAt: now }).where(eq(AgentKey.id, row.keyId)).pipe(Effect.orDie);
         }
-        return Option.some(new SessionUser({ id: row.userId, email: row.email, name: row.name || row.email }));
+        return Option.some<AgentKeyOwner>({
+          user: new SessionUser({ id: row.userId, email: row.email, name: row.name || row.email }),
+          credential: { _tag: "AgentKey", id: row.keyId, name: row.keyName, prefix: row.prefix },
+        });
       }),
   };
 });

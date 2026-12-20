@@ -148,6 +148,20 @@ clients acting for people who never see a key, OAuth is the upgrade, and
 it plugs into one place: the `AgentAuthenticated` middleware, which turns
 a credential into the current user.
 
+**Why do agent keys have no scopes?**
+Because nothing needs them yet, and every scope is a rule each door must
+honor. A key acts as its owner on the resources agents operate and on
+nothing else: keys, the profile and billing stay behind the browser
+session, so a leaked key cannot mint another or lock the owner out. What
+bounds a leak today is revocation, an optional expiry, and keys that never
+work on another stage. The room for scopes is already there. Every request
+carries `CurrentCredential` (which key, or the session), so code can tell
+callers apart. And every door resolves a key through one function,
+`agentKeyOwner` in `src/middlewares/authentication.ts`. A scope check goes
+there: the door passes the operation it is about to run (the endpoint; a
+tool is cut from one and shares its name), and a key without the scope is
+refused before the domain runs.
+
 **Why does MCP live in the backend Worker?**
 Because the tools must call the domain, and the domain lives there, built
 at init from the D1 binding, the bucket and the auth instance. A separate

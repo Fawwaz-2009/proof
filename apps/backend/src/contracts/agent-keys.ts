@@ -17,7 +17,10 @@ export class AgentKeyView extends Schema.Class<AgentKeyView>("AgentKeyView")({
   prefix: Schema.String.annotate({ description: "The key's first characters, enough to tell keys apart and never enough to use one." }),
   createdAt: Schema.String.annotate({ description: "ISO-8601 timestamp." }),
   lastUsedAt: Schema.NullOr(Schema.String).annotate({ description: "ISO-8601 timestamp of the last request the key authenticated (to the minute), or null." }),
-  revokedAt: Schema.NullOr(Schema.String).annotate({ description: "ISO-8601 timestamp of the revocation, or null while the key works." }),
+  revokedAt: Schema.NullOr(Schema.String).annotate({ description: "ISO-8601 timestamp of the revocation, or null if it was never revoked." }),
+  expiresAt: Schema.NullOr(Schema.String).annotate({
+    description: "ISO-8601 timestamp from which the key stops working, or null for a key that never expires.",
+  }),
 }) {}
 
 /** The one response that carries the key itself. It is stored hashed, so nothing can show it again. */
@@ -31,19 +34,30 @@ export const ListAgentKeysResponse = Schema.Struct({
 });
 export type ListAgentKeysResponse = typeof ListAgentKeysResponse.Type;
 
+/** The longest a key can live, in days; a key that should outlive it simply never expires. */
+export const MaxAgentKeyDays = 365;
+
 export const CreateAgentKeyInput = Schema.Struct({
   name: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100)).annotate({
     description: "What the key is for, 1 to 100 characters, e.g. the agent or machine that holds it.",
   }),
+  expiresInDays: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MaxAgentKeyDays })).annotate({
+      description: `Days until the key stops working, 1 to ${MaxAgentKeyDays}. Leave it out for a key that never expires.`,
+    }),
+  ),
 });
 export type CreateAgentKeyInput = typeof CreateAgentKeyInput.Type;
 
 export const ListAgentKeys = HttpApiEndpoint.get("listAgentKeys", "/agent-keys", { success: ListAgentKeysResponse }).annotateMerge(
-  OpenApi.annotations({ summary: "List agent keys", description: "Lists the caller's agent keys, newest first, revoked ones included." }),
+  OpenApi.annotations({ summary: "List agent keys", description: "Lists the caller's agent keys, newest first, revoked and expired ones included." }),
 );
 
 export const CreateAgentKey = HttpApiEndpoint.post("createAgentKey", "/agent-keys", { payload: CreateAgentKeyInput, success: CreatedAgentKey }).annotateMerge(
-  OpenApi.annotations({ summary: "Create an agent key", description: "Creates an agent key and returns it once. Only its hash is stored." }),
+  OpenApi.annotations({
+    summary: "Create an agent key",
+    description: "Creates an agent key, optionally expiring after a number of days, and returns it once. Only its hash is stored.",
+  }),
 );
 
 export const RevokeAgentKey = HttpApiEndpoint.delete("revokeAgentKey", "/agent-keys/:id", {

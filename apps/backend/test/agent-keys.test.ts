@@ -2,13 +2,18 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as Effect from "effect/Effect";
 import { AgentKeyPrefix, hashAgentKey } from "../src/domain/agent-keys.ts";
 import { createAgentKey, makeTestBackend, type TestBackend, type TestUser } from "./support/backend.ts";
+import { mcpPost } from "./support/mcp.ts";
 
 /**
  * Agent keys: made from a browser session only, shown once, stored as a
- * SHA-256 hash, resolved to the same user the session resolves to, and
- * rejected uniformly (401) when unknown or revoked, with failed attempts
- * counted against the auth rate limit.
+ * SHA-256 hash, optionally expiring, resolved to the same user the session
+ * resolves to (and named as the credential), and rejected uniformly (401)
+ * when unknown, revoked or expired, with failed attempts counted against
+ * the auth rate limit.
  */
+
+const rejected = { _tag: "Unauthorized", message: "Unknown, revoked or expired agent key" };
+const day = 86_400_000;
 
 let backend: TestBackend;
 let ada: TestUser;
@@ -63,13 +68,14 @@ describe("creating a key", () => {
 });
 
 describe("using a key", () => {
-  test("resolves to the same user as the session", async () => {
-    const { key } = await createAgentKey(backend, ada);
+  test("resolves to the same user as the session, and names itself as the credential", async () => {
+    const { key, agentKey } = await createAgentKey(backend, ada, "laptop");
     const viaKey = await backend.fetch("/api/me", { headers: bearer(key) });
     const viaSession = await backend.fetch("/api/me", { headers: { cookie: ada.cookie } });
     expect(viaKey.status).toBe(200);
-    expect(await viaKey.json()).toEqual(await viaSession.json());
-    expect(await (await backend.fetch("/api/me", { headers: bearer(key) })).json()).toMatchObject({ id: ada.id, email: ada.email, name: "Ada" });
+    const user = { id: ada.id, email: ada.email, name: "Ada" };
+    expect(await viaKey.json()).toEqual({ ...user, credential: { _tag: "AgentKey", id: agentKey.id, name: "laptop", prefix: agentKey.prefix } });
+    expect(await viaSession.json()).toEqual({ ...user, credential: { _tag: "Session" } });
   });
 
   test("records when it was last used", async () => {
@@ -93,13 +99,13 @@ describe("using a key", () => {
 
     const after = await backend.fetch("/api/notes", { headers: bearer(key) });
     expect(after.status).toBe(401);
-    expect(await after.json()).toEqual({ _tag: "Unauthorized", message: "Unknown or revoked agent key" });
+    expect(await after.json()).toEqual(rejected);
   });
 
   test("an unknown key reads exactly like a revoked one", async () => {
     const response = await backend.fetch("/api/notes", { headers: bearer(`${AgentKeyPrefix}${"x".repeat(43)}`) });
     expect(response.status).toBe(401);
-    expect(await response.json()).toEqual({ _tag: "Unauthorized", message: "Unknown or revoked agent key" });
+    expect(await response.json()).toEqual(rejected);
   });
 
   test("a wrong key is a 401 even with a valid session alongside it", async () => {
@@ -112,6 +118,53 @@ describe("using a key", () => {
     const { agentKey } = await createAgentKey(backend, grace);
     const response = await backend.fetch(`/api/agent-keys/${agentKey.id}`, { method: "DELETE", headers: { cookie: ada.cookie } });
     expect(response.status).toBe(404);
+  });
+});
+
+describe("expiry", () => {
+  test("is set at creation, in days, and listed; a key without one never expires", async () => {
+    const before = Date.now();
+    const { agentKey } = await createAgentKey(backend, ada, "a month", { expiresInDays: 30 });
+    const expiresAt = Date.parse(agentKey.expiresAt!);
+    // Stored to the second, so up to a second early.
+    expect(expiresAt).toBeGreaterThan(before + 30 * day - 1000);
+    expect(expiresAt).toBeLessThanOrEqual(Date.now() + 30 * day);
+    expect((await createAgentKey(backend, ada, "for good")).agentKey.expiresAt).toBeNull();
+
+    const listed = (await (await backend.fetch("/api/agent-keys", { headers: { cookie: ada.cookie } })).json()) as {
+      agentKeys: Array<{ id: string; expiresAt: string | null }>;
+    };
+    expect(listed.agentKeys.find((each) => each.id === agentKey.id)?.expiresAt).toBe(agentKey.expiresAt);
+  });
+
+  test("an expired key is refused like a revoked one, over HTTP and MCP, and counts as a failed attempt", async () => {
+    const fresh = await makeTestBackend();
+    try {
+      const user = fresh.signIn("lin@example.com");
+      const { key, agentKey } = await createAgentKey(fresh, user, "short-lived", { expiresInDays: 1 });
+      expect((await fresh.fetch("/api/notes", { headers: bearer(key) })).status).toBe(200);
+
+      fresh.sqlite.query("UPDATE agent_keys SET expires_at = unixepoch() - 1 WHERE id = ?").run(agentKey.id);
+      const after = await fresh.fetch("/api/notes", { headers: { ...bearer(key), "x-client-ip": "192.0.2.9" } });
+      expect(after.status).toBe(401);
+      expect(await after.json()).toEqual(rejected);
+      expect(fresh.limits.get("agent-key:192.0.2.9")).toBe(1);
+      expect((await mcpPost(fresh, key, { jsonrpc: "2.0", id: 1, method: "tools/list" })).status).toBe(401);
+    } finally {
+      await fresh.dispose();
+    }
+  });
+
+  test("outside 1 to 365 whole days is the contract's ValidationError", async () => {
+    for (const expiresInDays of [0, 366, 1.5]) {
+      const response = await backend.fetch("/api/agent-keys", {
+        method: "POST",
+        headers: { cookie: ada.cookie, "content-type": "application/json" },
+        body: JSON.stringify({ name: "bad expiry", expiresInDays }),
+      });
+      expect(response.status).toBe(400);
+      expect(((await response.json()) as { _tag: string })._tag).toBe("ValidationError");
+    }
   });
 });
 

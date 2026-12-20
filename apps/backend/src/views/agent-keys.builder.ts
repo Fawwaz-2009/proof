@@ -14,4 +14,5 @@ export const buildAgentKeyView = (row: typeof AgentKey.$inferSelect) =>
     createdAt: row.createdAt.toISOString(),
     lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
     revokedAt: row.revokedAt?.toISOString() ?? null,
+    expiresAt: row.expiresAt?.toISOString() ?? null,
   });

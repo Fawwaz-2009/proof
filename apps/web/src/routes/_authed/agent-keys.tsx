@@ -25,16 +25,18 @@ const authedRoute = getRouteApi("/_authed");
 
 export const Route = createFileRoute("/_authed/agent-keys")({
   // Warms the cache and returns only plain data (see the demo route for why).
+  // `now` is read once, here, so the server render and the hydration agree
+  // on which keys have expired.
   loader: async ({ context }) => {
     await context.queryClient.query({ ...agentKeysQueryOptions(), staleTime: "static" });
-    return { origin: siteOrigin() };
+    return { origin: siteOrigin(), now: Date.now() };
   },
   component: AgentKeys,
   errorComponent: AgentKeysError,
 });
 
 function AgentKeys() {
-  const { origin } = Route.useLoaderData();
+  const { origin, now } = Route.useLoaderData();
   const { appName } = authedRoute.useLoaderData();
   const { data } = useSuspenseQuery(agentKeysQueryOptions());
   if (Result.isFailure(data)) return <KeysRefused error={data.failure} />;
@@ -60,7 +62,7 @@ function AgentKeys() {
 
       <ul className="mt-6 flex flex-col gap-3">
         {agentKeys.map((agentKey) => (
-          <KeyRow key={agentKey.id} agentKey={agentKey} />
+          <KeyRow key={agentKey.id} agentKey={agentKey} now={now} />
         ))}
       </ul>
 
@@ -74,10 +76,12 @@ function AgentKeys() {
 // between the two. The CLI prints times the same way.
 const when = (iso: string) => `${iso.slice(0, 16).replace("T", " ")} UTC`;
 
-function KeyRow({ agentKey }: { agentKey: AgentKeyView }) {
+function KeyRow({ agentKey, now }: { agentKey: AgentKeyView; now: number }) {
   const revoked = agentKey.revokedAt !== null;
+  const expired = agentKey.expiresAt !== null && Date.parse(agentKey.expiresAt) <= now;
+  const expiry = agentKey.expiresAt === null ? " · never expires" : ` · ${expired ? "expired" : "expires"} ${when(agentKey.expiresAt)}`;
   return (
-    <li className={`rounded-xl border border-zinc-200 p-4 dark:border-zinc-800 ${revoked ? "opacity-60" : ""}`}>
+    <li className={`rounded-xl border border-zinc-200 p-4 dark:border-zinc-800 ${revoked || expired ? "opacity-60" : ""}`}>
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <strong>{agentKey.name}</strong>
@@ -85,9 +89,16 @@ function KeyRow({ agentKey }: { agentKey: AgentKeyView }) {
           <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-500">
             Created {when(agentKey.createdAt)} · {agentKey.lastUsedAt ? `last used ${when(agentKey.lastUsedAt)}` : "never used"}
             {agentKey.revokedAt ? ` · revoked ${when(agentKey.revokedAt)}` : ""}
+            {expiry}
           </p>
         </div>
-        {revoked ? <span className="text-xs font-semibold text-zinc-500">Revoked</span> : <RevokeKeyButton id={agentKey.id} />}
+        {revoked ? (
+          <span className="text-xs font-semibold text-zinc-500">Revoked</span>
+        ) : expired ? (
+          <span className="text-xs font-semibold text-zinc-500">Expired</span>
+        ) : (
+          <RevokeKeyButton id={agentKey.id} />
+        )}
       </div>
     </li>
   );

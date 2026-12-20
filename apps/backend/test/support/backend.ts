@@ -172,12 +172,12 @@ export const makeTestBackend = async () => {
 export type TestBackend = Awaited<ReturnType<typeof makeTestBackend>>;
 
 /** Creates an agent key from a browser session, the only way one is made, and returns the secret. */
-export const createAgentKey = async (backend: TestBackend, user: TestUser, name = "test key") => {
+export const createAgentKey = async (backend: TestBackend, user: TestUser, name = "test key", options: { readonly expiresInDays?: number } = {}) => {
   const response = await backend.fetch("/api/agent-keys", {
     method: "POST",
     headers: { cookie: user.cookie, "content-type": "application/json" },
-    body: JSON.stringify({ name }),
+    body: JSON.stringify({ name, ...options }),
   });
   if (response.status !== 200) throw new Error(`creating a key failed: ${response.status} ${await response.text()}`);
-  return (await response.json()) as { agentKey: { id: string; prefix: string; name: string }; key: string };
+  return (await response.json()) as { agentKey: { id: string; prefix: string; name: string; expiresAt: string | null }; key: string };
 };

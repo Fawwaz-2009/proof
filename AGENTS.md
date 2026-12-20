@@ -273,18 +273,27 @@ address committed to the source tree.
 Agent keys (`src/domain/agent-keys.ts`) are the other way in: `ak_` plus
 32 random bytes, shown once at creation and stored as a SHA-256 (a
 high-entropy token needs no slow hash), with a short visible prefix,
-created and last-used times, and a revoke. Two middlewares, chosen per
-group:
+created and last-used times, an optional expiry (1 to 365 days, set at
+creation), and a revoke. Two middlewares, chosen per group:
 
 - `Authenticated`: the session only. Key management, the profile,
   billing, and anything that grants or widens access.
 - `AgentAuthenticated`: `Authorization: Bearer <key>`, or the session
   when no key is sent, both providing the same `CurrentUser`. A presented
-  key never falls back to the session. Unknown and revoked keys get the
-  same 401, and failed attempts count against the auth rate-limit tier
-  keyed `agent-key:<ip>` (429 once spent); valid keys are never counted.
+  key never falls back to the session. Unknown, revoked and expired keys
+  get the same 401, and failed attempts count against the auth rate-limit
+  tier keyed `agent-key:<ip>` (429 once spent); valid keys are never
+  counted.
 
 `/api/mcp` takes keys only, never the session.
+
+Every door also provides `CurrentCredential`: the session, or the agent
+key (id, name, prefix) the request carried, and stamps it on the
+request's log lines. Domain code that must tell callers apart, say for an
+audit trail, yields it; nothing else has to mention it. Keys have no
+scopes yet. When they get them, the check goes in `agentKeyOwner`
+(`src/middlewares/authentication.ts`), the one function every door
+resolves a key through.
 
 ## Agent doors: every resource ships three
 

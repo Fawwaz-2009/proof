@@ -5,7 +5,7 @@ import * as Redacted from "effect/Redacted";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import { Auth } from "../../config/auth.ts";
 import { clientIp, RateLimits } from "../../config/rate-limit.ts";
-import { AgentAuthenticated, Authenticated, CurrentUser, SessionUser, Unauthorized } from "../contracts/auth.ts";
+import { AgentAuthenticated, Authenticated, type Credential, CurrentCredential, CurrentUser, SessionUser, Unauthorized } from "../contracts/auth.ts";
 import { AgentKeys } from "../domain/agent-keys.ts";
 
 /**
@@ -35,12 +35,33 @@ const sessionUser = Effect.gen(function* () {
   });
 });
 
+const sessionCredential: Credential = { _tag: "Session" };
+
+/** Stamps the caller on every log line an effect writes: who, and with which key or the session. */
+export const annotateCaller = (user: SessionUser, credential: Credential) =>
+  Effect.annotateLogs({ userId: user.id, credential: credential._tag === "AgentKey" ? `agent-key:${credential.prefix}` : "session" });
+
 /**
- * Resolves a presented agent key to its owner. A key that resolves to
- * nobody (unknown, revoked, malformed) is a failed attempt: it counts
- * against the auth rate limit for the caller's IP, and once that budget is
- * spent the caller gets the plain 429 instead of another 401. Shared by the
- * HttpApi middleware and the MCP endpoint, so both doors reject alike.
+ * Runs the rest of a request as its caller: provides `CurrentUser` and
+ * `CurrentCredential`, and stamps both on its log lines, so an audit trail
+ * never depends on a resource remembering to log them.
+ */
+const asCaller = <A, E, R>(effect: Effect.Effect<A, E, R>, user: SessionUser, credential: Credential) =>
+  effect.pipe(Effect.provideService(CurrentUser, user), Effect.provideService(CurrentCredential, credential), annotateCaller(user, credential));
+
+/**
+ * Resolves a presented agent key to its owner and the key's identity. A
+ * key that resolves to nobody (unknown, revoked, expired, malformed) is a
+ * failed attempt: it counts against the auth rate limit for the caller's
+ * IP, and once that budget is spent the caller gets the plain 429 instead
+ * of another 401. Shared by the HttpApi middleware and the MCP endpoint, so
+ * both doors reject alike.
+ *
+ * Per-key scopes, when keys get them, are checked here and nowhere else:
+ * this is the one function every door resolves a key through, and it holds
+ * the key's row. The door would pass the operation it is about to run (the
+ * endpoint; a tool is cut from one and shares its name), and a key whose
+ * scopes do not cover it would be refused here, before the domain runs.
  */
 export const agentKeyOwner = Effect.gen(function* () {
   const agentKeys = yield* AgentKeys;
@@ -49,7 +70,7 @@ export const agentKeyOwner = Effect.gen(function* () {
   return (key: string) =>
     Effect.gen(function* () {
       const owner = yield* agentKeys.authenticate(key);
-      if (Option.isSome(owner)) return { _tag: "Owner", user: owner.value } as const;
+      if (Option.isSome(owner)) return { _tag: "Owner", user: owner.value.user, credential: owner.value.credential } as const;
 
       const request = yield* HttpServerRequest;
       const allowed = yield* rateLimits.auth(`agent-key:${clientIp(request)}`);
@@ -57,28 +78,30 @@ export const agentKeyOwner = Effect.gen(function* () {
     });
 });
 
-/** The 401 message for a key that resolves to nobody; unknown and revoked read the same on purpose. */
-export const unknownAgentKeyMessage = "Unknown or revoked agent key";
+/** The 401 message for a key that resolves to nobody; unknown, revoked and expired read the same on purpose. */
+export const unknownAgentKeyMessage = "Unknown, revoked or expired agent key";
 
 /**
  * Session-only authentication: resolves the Better Auth session per
- * request and provides `CurrentUser` for the rest of the request, or fails
- * 401. Key management and the profile sit behind this one.
+ * request and runs the rest of it as that user, with a session
+ * credential, or fails 401. Key management and the profile sit behind
+ * this one.
  */
 export const AuthenticatedLive = Layer.effect(
   Authenticated,
   Effect.gen(function* () {
     const resolveSession = yield* sessionUser;
 
-    return (httpEffect) => Effect.flatMap(resolveSession, (user) => Effect.provideService(httpEffect, CurrentUser, user));
+    return (httpEffect) => Effect.flatMap(resolveSession, (user) => asCaller(httpEffect, user, sessionCredential));
   }),
 );
 
 /**
  * Agent authentication: an `Authorization: Bearer <agent key>` header when
  * the request carries one, the browser session otherwise. Both provide the
- * same `CurrentUser`, so the domain cannot tell the doors apart. A
- * presented key never falls back to the session: a wrong key is a 401
+ * same `CurrentUser`, so a resource behaves alike for a person and their
+ * agents; `CurrentCredential` says which it was, for code that must know.
+ * A presented key never falls back to the session: a wrong key is a 401
  * even in a signed-in browser.
  */
 export const AgentAuthenticatedLive = Layer.effect(
@@ -93,13 +116,13 @@ export const AgentAuthenticatedLive = Layer.effect(
           const key = Redacted.value(credential);
           if (key === "") {
             const user = yield* resolveSession;
-            return yield* Effect.provideService(httpEffect, CurrentUser, user);
+            return yield* asCaller(httpEffect, user, sessionCredential);
           }
 
           const resolved = yield* resolveAgentKey(key);
           switch (resolved._tag) {
             case "Owner":
-              return yield* Effect.provideService(httpEffect, CurrentUser, resolved.user);
+              return yield* asCaller(httpEffect, resolved.user, resolved.credential);
             case "RateLimited":
               return resolved.response;
             case "Rejected":

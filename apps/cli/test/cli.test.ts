@@ -15,6 +15,7 @@ let backend: TestBackend;
 let ada: TestUser;
 let grace: TestUser;
 let adaKey: string;
+let adaKeyView: { id: string; prefix: string };
 let dir: string;
 let cli: ReturnType<typeof makeCli>["cli"];
 let configFile: string;
@@ -23,7 +24,7 @@ beforeAll(async () => {
   backend = await makeTestBackend();
   ada = backend.signIn("ada@example.com", "Ada");
   grace = backend.signIn("grace@example.com");
-  adaKey = (await createAgentKey(backend, ada, "cli")).key;
+  ({ key: adaKey, agentKey: adaKeyView } = await createAgentKey(backend, ada, "cli"));
   dir = mkdtempSync(join(tmpdir(), "app-cli-test-"));
   ({ cli, configFile } = makeCli(backend, dir));
 });
@@ -49,7 +50,7 @@ describe("login and logout", () => {
     const isolated = join(dir, "rejected.json");
     const run = await cli(["login", "--url", backend.origin], { stdin: `ak_${"x".repeat(43)}`, env: { APP_CLI_CONFIG: isolated } });
     expect(run.code).toBe(4);
-    expect(run.stderr.join("\n")).toContain("Unknown or revoked agent key");
+    expect(run.stderr.join("\n")).toContain("Unknown, revoked or expired agent key");
     expect(() => statSync(isolated)).toThrow();
   });
 
@@ -60,12 +61,20 @@ describe("login and logout", () => {
     expect(run.stderr.join("\n")).not.toContain("hunter2");
   });
 
-  test("whoami uses the saved URL and key", async () => {
+  test("whoami uses the saved URL and key, and names the key", async () => {
     const run = await cli(["whoami", "--json"]);
     expect(run.code).toBe(0);
-    expect(json(run)).toEqual({ id: ada.id, email: "ada@example.com", name: "Ada" });
+    expect(json(run)).toEqual({
+      id: ada.id,
+      email: "ada@example.com",
+      name: "Ada",
+      credential: { _tag: "AgentKey", id: adaKeyView.id, name: "cli", prefix: adaKeyView.prefix },
+    });
     expect(run.requests[0]!.headers.get("authorization")).toBe(`Bearer ${adaKey}`);
     expectNoKey(run, adaKey);
+
+    const text = await cli(["whoami"]);
+    expect(text.stdout).toEqual([`Ada <ada@example.com>, with the key "cli" (${adaKeyView.prefix}…)`]);
   });
 
   test("logout forgets the key; commands then say how to log in", async () => {

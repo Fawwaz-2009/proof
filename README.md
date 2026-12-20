@@ -186,8 +186,9 @@ account: an MCP endpoint, a CLI, and the HTTP API. All three call the same
 domain code, so they see exactly what that account sees.
 
 1. **Create a key.** Sign in, open **Agent keys** (`/agent-keys`), name a
-   key and create it. Copy it then: it is shown once, and only a hash is
-   stored. Revoke it on the same page; the next request with it is a 401.
+   key, choose when it expires (never, or 7 days to a year) and create it.
+   Copy it then: it is shown once, and only a hash is stored. Revoke it on
+   the same page; the next request with it is a 401, as after it expires.
    Keys work on notes (and every resource agents operate), never on keys,
    the profile or billing: those stay behind the browser session.
 

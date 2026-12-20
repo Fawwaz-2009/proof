@@ -12,17 +12,32 @@ import { Label } from "@/components/ui/label";
 import { contractMutation, type ContractFailure } from "../../../../client/contract";
 import { agentKeysQueryKey } from "../-queries";
 
-// Same rule as the contract's CreateAgentKeyInput, with messages for people.
+/** The lifetimes offered, in days; the contract takes any whole number from 1 to 365. */
+const expiryChoices = [
+  { value: "never", label: "Never" },
+  { value: "7", label: "In 7 days" },
+  { value: "30", label: "In 30 days" },
+  { value: "90", label: "In 90 days" },
+  { value: "365", label: "In a year" },
+] as const;
+
+// Same rules as the contract's CreateAgentKeyInput, with messages for people.
 const keyFormSchema = Schema.toStandardSchemaV1(
   Schema.Struct({
     name: Schema.String.check(
       Schema.isMinLength(1, { message: "Name the key after where it will live, e.g. laptop or CI." }),
       Schema.isMaxLength(100, { message: "Names are at most 100 characters." }),
     ),
+    expires: Schema.Literals(expiryChoices.map((choice) => choice.value)),
   }),
 );
 
 type KeyFormValues = typeof keyFormSchema.Type;
+
+const payloadFrom = (values: KeyFormValues) => ({
+  name: values.name.trim(),
+  ...(values.expires === "never" ? {} : { expiresInDays: Number(values.expires) }),
+});
 
 const failureText = (error: ContractFailure<"agentKeys", "createAgentKey">) =>
   Match.valueTags(error, {
@@ -39,7 +54,7 @@ const failureText = (error: ContractFailure<"agentKeys", "createAgentKey">) =>
  */
 export function CreateKeyForm() {
   const queryClient = useQueryClient();
-  const form = useForm<KeyFormValues>({ resolver: standardSchemaResolver(keyFormSchema), defaultValues: { name: "" } });
+  const form = useForm<KeyFormValues>({ resolver: standardSchemaResolver(keyFormSchema), defaultValues: { name: "", expires: "never" } });
   const [copied, setCopied] = useState(false);
 
   const createKey = useMutation({
@@ -66,7 +81,7 @@ export function CreateKeyForm() {
   return (
     <Card className="mt-8">
       <CardContent className="flex flex-col gap-4">
-        <form onSubmit={form.handleSubmit((values) => createKey.mutate({ payload: { name: values.name.trim() } }))} className="flex flex-col gap-4">
+        <form onSubmit={form.handleSubmit((values) => createKey.mutate({ payload: payloadFrom(values) }))} className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="key-name">Name</Label>
             <Input
@@ -81,6 +96,20 @@ export function CreateKeyForm() {
                 {form.formState.errors.name.message}
               </p>
             ) : null}
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="key-expires">Expires</Label>
+            <select
+              id="key-expires"
+              {...form.register("expires")}
+              className="h-10 w-full border border-transparent border-b-input bg-transparent py-1 text-base outline-none focus-visible:border-b-ring md:text-sm"
+            >
+              {expiryChoices.map((choice) => (
+                <option key={choice.value} value={choice.value}>
+                  {choice.label}
+                </option>
+              ))}
+            </select>
           </div>
           <div className="flex items-center gap-3">
             <Button type="submit" disabled={createKey.isPending}>

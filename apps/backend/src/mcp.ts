@@ -18,14 +18,15 @@
  * loses nothing.
  */
 import * as Config from "effect/Config";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 import { McpProtocol, McpServer } from "effect/ai";
 import { HttpEffect, HttpRouter, HttpServerResponse } from "effect/http";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
-import { CurrentUser } from "./contracts/auth.ts";
-import { agentKeyOwner, unknownAgentKeyMessage } from "./middlewares/authentication.ts";
+import { type Credential, CurrentCredential, CurrentUser, type SessionUser } from "./contracts/auth.ts";
+import { agentKeyOwner, annotateCaller, unknownAgentKeyMessage } from "./middlewares/authentication.ts";
 import { AppToolHandlers, AppToolkit } from "./tools/index.ts";
 
 export const McpPath = "/api/mcp";
@@ -108,19 +109,15 @@ export const McpRoutesLive = HttpRouter.addAll(
       Layer.provide(Layer.succeedContext(handlers)),
     );
 
-    const handle = (request: HttpServerRequest.HttpServerRequest) =>
+    /** One request from a resolved key: a server of its own, running every tool as the key's owner. */
+    const serve = (request: HttpServerRequest.HttpServerRequest, user: SessionUser, credential: Credential) =>
       Effect.gen(function* () {
-        const key = bearerToken(request.headers.authorization);
-        if (key === undefined) return unauthorized("An agent key is required: send Authorization: Bearer <key>.");
-        const resolved = yield* resolveAgentKey(key);
-        if (resolved._tag === "RateLimited") return resolved.response;
-        if (resolved._tag === "Rejected") return unauthorized(unknownAgentKeyMessage);
-
+        const caller = Context.make(CurrentUser, user).pipe(Context.add(CurrentCredential, credential));
         // A fresh memo map. toHttpEffect forks the one the request fiber
         // carries (the Worker's, where HttpRouter.layer is already built),
         // and a fork reads through to its parent: the server would be handed
         // the app's own router, routes and all, instead of a new one.
-        const app = yield* HttpRouter.toHttpEffect(server.pipe(Layer.provide(Layer.succeed(CurrentUser, resolved.user)))).pipe(
+        const app = yield* HttpRouter.toHttpEffect(server.pipe(Layer.provide(Layer.succeedContext(caller)))).pipe(
           Effect.provideService(Layer.CurrentMemoMap, Layer.makeMemoMapUnsafe()),
           Effect.orDie,
         );
@@ -138,6 +135,16 @@ export const McpRoutesLive = HttpRouter.addAll(
         // No session means the server refused the replay (wrong media type, say): its answer says why.
         if (sessionId === undefined) return initialized;
         return yield* dispatch(app, derive(request, { ...headers, "mcp-session-id": sessionId, "mcp-protocol-version": protocolVersion }, body));
+      }).pipe(annotateCaller(user, credential));
+
+    const handle = (request: HttpServerRequest.HttpServerRequest) =>
+      Effect.gen(function* () {
+        const key = bearerToken(request.headers.authorization);
+        if (key === undefined) return unauthorized("An agent key is required: send Authorization: Bearer <key>.");
+        const resolved = yield* resolveAgentKey(key);
+        if (resolved._tag === "RateLimited") return resolved.response;
+        if (resolved._tag === "Rejected") return unauthorized(unknownAgentKeyMessage);
+        return yield* serve(request, resolved.user, resolved.credential);
       });
 
     return [HttpRouter.route("*", McpPath, handle)];

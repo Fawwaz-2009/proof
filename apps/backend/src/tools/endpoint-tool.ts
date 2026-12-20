@@ -5,7 +5,7 @@ import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import type { Simplify } from "effect/Types";
 import { HttpApiEndpoint, type HttpApiSchema, OpenApi } from "effect/http-api";
-import { CurrentUser } from "../contracts/auth.ts";
+import { CurrentCredential, CurrentUser } from "../contracts/auth.ts";
 
 type Or<A, Fallback> = [A] extends [never] ? Fallback : A;
 
@@ -97,8 +97,9 @@ const oneOf = (schemas: ReadonlySet<Schema.Top>): Schema.Top | undefined => {
  * the tool cannot drift: the tool takes the endpoint's name, its OpenAPI
  * summary as the title and its description as the tool description, and
  * returns the endpoint's own success and failure schemas. Every tool runs
- * as the agent key's owner (`CurrentUser`), in the request's
- * RuntimeContext, exactly like the controller it mirrors.
+ * as the agent key's owner (`CurrentUser`, with the key as
+ * `CurrentCredential`), in the request's RuntimeContext, exactly like the
+ * controller it mirrors.
  *
  * The parameters are the endpoint's whole input: path params, query and a
  * JSON payload, merged into one struct. An input a JSON tool call cannot
@@ -124,7 +125,7 @@ export const endpointTool = <const Endpoint extends ToolableEndpoint, Parameters
     parameters: (options?.parameters ?? derivedParameters(endpoint)) as Parameters,
     success: oneOf(endpoint.success) as unknown as HttpApiEndpoint.Success<Endpoint>,
     failure: (oneOf(endpoint.error) ?? Schema.Never) as Or<HttpApiEndpoint.Error<Endpoint>, typeof Schema.Never>,
-    dependencies: [CurrentUser, Alchemy.RuntimeContext],
+    dependencies: [CurrentUser, CurrentCredential, Alchemy.RuntimeContext],
   });
   const hinted = tool
     .annotate(Tool.Readonly, endpoint.method === "GET")

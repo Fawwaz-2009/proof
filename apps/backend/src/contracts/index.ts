@@ -19,9 +19,19 @@ export {
   NoteView,
   ShowNote,
 } from "./notes.ts";
-export { AgentKeysApi, AgentKeyView, CreateAgentKey, CreateAgentKeyInput, CreatedAgentKey, ListAgentKeys, ListAgentKeysResponse, RevokeAgentKey } from "./agent-keys.ts";
+export {
+  AgentKeysApi,
+  AgentKeyView,
+  CreateAgentKey,
+  CreateAgentKeyInput,
+  CreatedAgentKey,
+  ListAgentKeys,
+  ListAgentKeysResponse,
+  MaxAgentKeyDays,
+  RevokeAgentKey,
+} from "./agent-keys.ts";
 export { MeApi, Whoami } from "./me.ts";
-export { AgentAuthenticated, Authenticated, CurrentUser, SessionUser, Unauthorized } from "./auth.ts";
+export { AgentAuthenticated, Authenticated, Caller, Credential, CurrentCredential, CurrentUser, SessionUser, Unauthorized } from "./auth.ts";
 export { SchemaErrorHandler, ValidationError } from "./validation.ts";
 
 export class AppApi extends HttpApi.make("app")

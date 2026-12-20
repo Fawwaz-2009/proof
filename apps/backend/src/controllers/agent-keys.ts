@@ -10,7 +10,7 @@ export const agentKeysHandlers = HttpApiBuilder.group(AppApi, "agentKeys", (hand
 
     return handlers.handleAll({
       listAgentKeys: () => agentKeys.listAgentKeys(),
-      createAgentKey: ({ payload }) => agentKeys.createAgentKey({ name: payload.name }),
+      createAgentKey: ({ payload }) => agentKeys.createAgentKey({ name: payload.name, expiresInDays: payload.expiresInDays }),
       revokeAgentKey: ({ params }) => agentKeys.revokeAgentKey(params.id),
     });
   }),
