@@ -72,4 +72,20 @@ describe("/api/docs", () => {
     expect(html).toContain("https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.86.2/");
     expect(html).toContain("/api/notes/{id}");
   });
+
+  test("loads Scalar only with an integrity hash, so the browser refuses any other bytes", async () => {
+    const html = await (await backend.fetch("/api/docs")).text();
+    const external = [...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"[^>]*>/g)];
+    expect(external.map(([, src]) => src)).toEqual(["https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.86.2/dist/browser/standalone.js"]);
+    const [tag] = external[0]!;
+    expect(tag).toContain('integrity="sha384-YuOZ5jIbldSgSuttNfyeouw1g/AT8JOEM2ghjtTg9JAozxF7Ut4FOSqfQXp3LU33"');
+    expect(tag).toContain('crossorigin="anonymous"');
+  });
+
+  test("keeps the inlined document from closing its script element", async () => {
+    const html = await (await backend.fetch("/api/docs")).text();
+    const inline = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? "";
+    expect(inline).toContain("window.Scalar.createApiReference");
+    expect(inline).not.toContain("<");
+  });
 });
