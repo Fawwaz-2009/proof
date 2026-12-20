@@ -92,6 +92,46 @@ describe("the MCP-Protocol-Version header", () => {
   });
 });
 
+describe("the request body", () => {
+  const limit = 1024 * 1024;
+  const headers = { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/list" };
+  const send = (body: BodyInit) =>
+    backend.fetch("/api/mcp", { method: "POST", headers: { ...headers, authorization: `Bearer ${key}` }, body, duplex: "half" } as RequestInit);
+  /** A real stateless tools/list, padded with JSON whitespace to exactly `size` bytes. */
+  const toolsList = (size: number) => {
+    const message = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/list",
+      params: { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {} } },
+    });
+    return message + " ".repeat(size - message.length);
+  };
+  const streamed = (text: string) => {
+    const bytes = new TextEncoder().encode(text);
+    return new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let offset = 0; offset < bytes.length; offset += 64 * 1024) controller.enqueue(bytes.slice(offset, offset + 64 * 1024));
+        controller.close();
+      },
+    });
+  };
+  const tooLarge = "Request body too large: an MCP request may carry at most 1 MB (1,048,576 bytes).";
+
+  test("up to 1 MB is served", async () => {
+    const answer = await rpcResult(await send(toolsList(limit)));
+    expect(answer.result.tools).toHaveLength(toolNames.length);
+  });
+
+  test("one byte more is a 413 that names the limit, declared up front or not", async () => {
+    for (const body of [toolsList(limit + 1), streamed(toolsList(limit + 1))]) {
+      const response = await send(body);
+      expect(response.status).toBe(413);
+      expect((await rpcResult(response)).error?.message).toBe(tooLarge);
+    }
+  });
+});
+
 describe("the stateless protocol (2026-07-28)", () => {
   test("server/discover names the server and its protocol versions", async () => {
     const { result } = await rpcResult(await statelessRequest(backend, key, 1, "server/discover"));

@@ -22,6 +22,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import { McpProtocol, McpServer } from "effect/ai";
 import { HttpEffect, HttpRouter, HttpServerResponse } from "effect/http";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
@@ -66,6 +67,50 @@ const unsupportedVersion = (version: string) =>
     },
     { status: 400 },
   );
+
+/**
+ * The most one MCP request may carry. JSON-RPC messages are small, and an
+ * isolate's 128 MB is shared by every request it serves.
+ */
+export const MaxMcpBodyBytes = 1024 * 1024;
+
+const bodyTooLarge = HttpServerResponse.jsonUnsafe(
+  { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Request body too large: an MCP request may carry at most 1 MB (1,048,576 bytes)." } },
+  { status: 413 },
+);
+
+/**
+ * The request's body as text, read no further than the limit: undefined
+ * once it passes it, whether Content-Length says so up front or the bytes
+ * do as they arrive (a body forwarded as a stream has no length). The
+ * request's own `text` would buffer it all first.
+ */
+const boundedBody = (request: HttpServerRequest.HttpServerRequest) =>
+  Effect.gen(function* () {
+    if (Number(request.headers["content-length"] ?? 0) > MaxMcpBodyBytes) return undefined;
+    // A web request without a body has no stream to read.
+    if ((request.source as { readonly body?: unknown }).body === null) return "";
+    const chunks: Array<Uint8Array> = [];
+    let size = 0;
+    yield* request.stream.pipe(
+      Stream.runForEachWhile((chunk) =>
+        Effect.sync(() => {
+          size += chunk.byteLength;
+          chunks.push(chunk);
+          return size <= MaxMcpBodyBytes;
+        }),
+      ),
+      Effect.orDie,
+    );
+    if (size > MaxMcpBodyBytes) return undefined;
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return new TextDecoder().decode(bytes);
+  });
 
 const bearerToken = (header: string | undefined) => (header === undefined ? undefined : /^Bearer\s+(\S+)\s*$/i.exec(header)?.[1]);
 
@@ -144,7 +189,8 @@ export const McpRoutesLive = HttpRouter.addAll(
           Effect.provideService(Layer.CurrentMemoMap, Layer.makeMemoMapUnsafe()),
           Effect.orDie,
         );
-        const body = yield* request.text.pipe(Effect.orDie);
+        const body = request.method === "POST" ? yield* boundedBody(request) : "";
+        if (body === undefined) return bodyTooLarge;
         const { "mcp-session-id": _ignored, ...headers } = request.headers;
 
         if (request.method !== "POST" || !wantsSession(headers, parseMessages(body))) {
