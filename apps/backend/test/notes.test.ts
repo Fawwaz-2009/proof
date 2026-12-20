@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as Context from "effect/Context";
 import { OpenApi } from "effect/http-api";
-import { DestroyNote, ListNotes, ShowNote } from "../src/contracts/index.ts";
+import { DestroyNote, ListNotes, MaxImageBytes, MaxTextAndFramingBytes, ShowNote } from "../src/contracts/index.ts";
 import { createAgentKey, makeTestBackend, type TestBackend, type TestUser } from "./support/backend.ts";
 import { callTool, rpcResult, statelessRequest } from "./support/mcp.ts";
 
@@ -82,6 +82,30 @@ describe("over HTTP", () => {
     expect(note.imageUrl).toStartWith("https://files.test/");
     expect(note.imageUrl).toEndWith("?signed");
     expect([...backend.objects.values()].some((bytes) => bytes.byteLength === 8)).toBe(true);
+  });
+
+  test("an image of exactly the advertised limit uploads, with the longest text; one byte more is a ValidationError naming the limit, and so is an oversized request", async () => {
+    const png = (size: number) => new File([new Uint8Array(size)], "limit.png", { type: "image/png" });
+    const send = (image: File) =>
+      backend.fetch("/api/notes", {
+        method: "POST",
+        headers: { authorization: `Bearer ${adaKey}` },
+        // Three UTF-8 bytes per character: the most text a note can carry.
+        body: noteForm({ title: "€".repeat(200), body: "€".repeat(10_000), image }),
+      });
+
+    const atLimit = await send(png(MaxImageBytes));
+    expect(atLimit.status).toBe(200);
+    expect(((await atLimit.json()) as Note).imageUrl).toStartWith("https://files.test/");
+
+    const over = await send(png(MaxImageBytes + 1));
+    expect(over.status).toBe(400);
+    expect(await over.json()).toEqual({ _tag: "ValidationError", message: "The image is larger than the 10 MB (10,485,760 bytes) limit." });
+
+    // Past the request's own bound, the parser stops reading mid-stream.
+    const farOver = await send(png(MaxImageBytes + MaxTextAndFramingBytes));
+    expect(farOver.status).toBe(400);
+    expect(await farOver.json()).toEqual({ _tag: "ValidationError", message: "The request is larger than the 10.06 MB (10,551,296 bytes) limit." });
   });
 
   test("a body left out is the contract's default, an empty one", async () => {

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { MaxImageBytes } from "@app/backend/contract";
 import { createAgentKey, makeTestBackend, type TestBackend, type TestUser } from "@app/backend/testing";
 import { expectNoKey, json, makeCli } from "./support/cli.ts";
 
@@ -69,6 +70,21 @@ describe("notes", () => {
     expect(run.code).toBe(0);
     expect(json(run).imageUrl).toStartWith("https://files.test/");
     expect([...backend.objects.values()].some((bytes) => bytes.byteLength === 8)).toBe(true);
+  });
+
+  test("an image of exactly the limit uploads; a larger one is refused before any request", async () => {
+    const atLimit = join(dir, "at-limit.png");
+    writeFileSync(atLimit, new Uint8Array(MaxImageBytes));
+    const run = await cli(["notes", "create", "--title", "At the limit", "--image", atLimit, "--json"]);
+    expect(run.code).toBe(0);
+    expect(json(run).imageUrl).toStartWith("https://files.test/");
+
+    const overLimit = join(dir, "over-limit.png");
+    writeFileSync(overLimit, new Uint8Array(MaxImageBytes + 1));
+    const refused = await cli(["notes", "create", "--title", "Over the limit", "--image", overLimit]);
+    expect(refused.code).toBe(2);
+    expect(refused.requests).toHaveLength(0);
+    expect(refused.stderr.join("\n")).toContain("10 MB");
   });
 
   test("--body is optional, and a note without one gets the contract's default, not the CLI's", async () => {

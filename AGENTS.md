@@ -186,19 +186,23 @@ init / the discharge edge):
 ## Validation placement
 
 - The contract schema declares shape and the declared limits (for multipart:
-  `HttpApiSchema.asMultipart({ maxFileSize, maxTotalSize })` — the parser
-  enforces them mid-stream and rejects before the domain runs).
-- The domain enforces reality: actual byte size, ownership, business rules.
-  Ownership checks are uniform 404s ("does not exist apart from its owner").
+  `HttpApiSchema.asMultipart({ maxTotalSize })` — the parser enforces it
+  mid-stream and rejects before the domain runs).
+- The domain enforces reality: ownership, business rules. Ownership checks
+  are uniform 404s ("does not exist apart from its owner"). A rule only one
+  door's input can break stays at that door: only multipart carries image
+  bytes, so the notes controller checks an image's exact size.
 - Views never contain storage keys or infra types; they expose URLs.
 
 ## Images / uploads (multipart through the app)
 
 `POST /api/notes` is a multipart endpoint (`HttpApiSchema.asMultipart`): the
-contract schema enforces content-type whitelist and per-file/request size
-limits (makeFilter + parser limits, rejected before the domain runs), the
-controller reads the persisted file part via the in-memory filesystem
-(`config/memory-fs.ts`), the domain puts bytes to R2 and writes the row, and
+contract schema enforces the content-type whitelist (makeFilter) and bounds
+the whole request (the parser's maxTotalSize: the image limit plus room for
+the text fields and the multipart framing, rejected mid-stream before the
+domain runs), the controller reads the persisted file part via the
+in-memory filesystem (`config/memory-fs.ts`) and holds the image to its
+exact limit, the domain puts bytes to R2 and writes the row, and
 the view exposes `imageUrl` from `Files.signReadUrl`: a presigned R2 GET URL
 (15-min TTL). Deployed, signing uses the ceremony-minted S3 credentials
 (aws4fetch) against real R2. Under `alchemy dev`, signing goes through
@@ -235,17 +239,21 @@ Credential + memory rules:
   that name collides with alchemy's own env handling and every request
   500s; read the ambient value instead.
 - `config/memory-fs.ts` holds in-flight upload bytes in the isolate (128MB
-  shared across concurrent requests). `maxFileSize` bounds a single request;
-  keep concurrent in-flight uploads x maxFileSize well under 128MB. Verified
+  shared across concurrent requests). `maxTotalSize` bounds a single request;
+  keep concurrent in-flight uploads x maxTotalSize well under 128MB. Verified
   by `apps/backend/test/memory-fs.test.ts` (bun test): 16 concurrent 1MB
   uploads per wave, zero residue across waves.
 - For large files, switch the endpoint payload to
   `HttpApiSchema.asMultipartStream` (constant memory, manual part handling) —
   the frontend contract does not change.
-- Schema decode failures surface as a typed 400 `ValidationError` with the
-  checker's message via `SchemaErrorHandlerLive`
-  (`HttpApiMiddleware.layerSchemaErrorTransform`). Oversize uploads render a
-  built-in 413 (defect-rendered; not transformable).
+- Refused requests surface as a typed 400 `ValidationError` via
+  `SchemaErrorHandlerLive` (`src/middlewares/schema-error.ts`): schema
+  decode failures with the checker's message, and the multipart parser's
+  limits, which it raises as a defect, with the limit that was hit, read
+  from the endpoint's own `asMultipart` declaration. Do not declare
+  `maxFileSize` to hold a file to an exact size: the parser counts the
+  part's own headers toward it, so a file of exactly the limit fails.
+  Check the size where the file is read, as the notes controller does.
 
 ## Auth
 

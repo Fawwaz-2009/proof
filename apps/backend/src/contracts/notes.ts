@@ -29,16 +29,27 @@ export class NoteView extends Schema.Class<NoteView>("NoteView")({
 }) {}
 
 /**
- * Images only. The multipart parser enforces the size limits natively
- * (maxFileSize per part, maxTotalSize per request) mid-stream, so an
- * oversized upload is rejected before the domain runs. The content-type
- * whitelist is enforced by the controller, surfacing the standard
- * `HttpApiError.BadRequest` (400).
+ * Images only, up to MaxImageBytes, exactly. Two checks hold that line,
+ * both failing as a `ValidationError` that names the limit. The multipart
+ * parser bounds the whole request mid-stream (maxTotalSize), so an
+ * oversized upload stops before it is buffered (middlewares/schema-error.ts
+ * words the refusal). It cannot hold a file to an exact size: it counts a
+ * part's own headers toward a file limit. So the controller checks the
+ * image's real byte count when it reads it. The content-type whitelist is
+ * a schema filter.
  */
 export const ImageContentTypes = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
 
 const imageContentTypeSet = new Set<string>(ImageContentTypes);
 export const MaxImageBytes = 10 * 1024 * 1024;
+
+/**
+ * What a create request may carry around its image: the text fields at
+ * their longest (10,200 UTF-16 units, so at most 30,600 bytes of UTF-8)
+ * plus the multipart boundaries and part headers, with room to spare. An
+ * image of exactly MaxImageBytes fits, and a request stays bounded.
+ */
+export const MaxTextAndFramingBytes = 64 * 1024;
 
 export const ListNotesResponse = Schema.Struct({
   notes: Schema.Array(NoteView),
@@ -70,7 +81,7 @@ export const CreateNoteInput = Schema.Struct({
       ),
     ).annotate({ description: "An optional image (PNG, JPEG, WebP or GIF, up to 10 MB)." }),
   ),
-}).pipe(HttpApiSchema.asMultipart({ maxFileSize: MaxImageBytes, maxTotalSize: MaxImageBytes }));
+}).pipe(HttpApiSchema.asMultipart({ maxTotalSize: MaxImageBytes + MaxTextAndFramingBytes }));
 export type CreateNoteInput = typeof CreateNoteInput.Type;
 
 export const ListNotes = HttpApiEndpoint.get("listNotes", "/notes", { success: ListNotesResponse }).annotateMerge(
@@ -94,7 +105,8 @@ export const ShowNote = HttpApiEndpoint.get("showNote", "/notes/:id", {
 export const CreateNote = HttpApiEndpoint.post("createNote", "/notes", { payload: CreateNoteInput, success: NoteView }).annotateMerge(
   OpenApi.annotations({
     summary: "Create a note",
-    description: "Creates a note owned by the caller, with a title and an optional body, and returns it.",
+    description:
+      "Creates a note owned by the caller, with a title, an optional body and an optional image, and returns it. Fails with ValidationError when a field is out of bounds, the image is not PNG, JPEG, WebP or GIF, or the image is over 10 MB: the message says which, and names the limit.",
   }),
 );
 

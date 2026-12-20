@@ -14,6 +14,7 @@ export {
   ListNotes,
   ListNotesResponse,
   MaxImageBytes,
+  MaxTextAndFramingBytes,
   NoteFields,
   NotesApi,
   NoteView,
