@@ -348,6 +348,12 @@ is the whole app. `test/support/mcp.ts` speaks JSON-RPC to it, and
 real command tree against it. `mcp.test.ts` and `cli.test.ts` cover the
 transport and the CLI's own commands; a new resource never edits them.
 
+Tests never read the environment. CI runs them with the repo secrets in
+its env, so a test that did would pass locally and fail there. The
+backend's `Config` resolves from `testConfig` in the harness, and the
+CLI's from the `env` given to `makeCli`. A value a test asserts goes in
+one of those, not in a default it hopes is unset.
+
 ## Web forms
 
 One pattern, no drift: every form is react-hook-form + an Effect Schema

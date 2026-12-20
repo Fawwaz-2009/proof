@@ -12,6 +12,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as Alchemy from "alchemy";
 import * as Drizzle from "alchemy/Drizzle";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -23,6 +24,17 @@ import { Files } from "../../config/storage.ts";
 import { AppRoutesLive } from "../../src/app.ts";
 
 const migrationsDir = join(import.meta.dir, "../../migrations");
+
+/**
+ * The configuration the backend under test reads, pinned. Config resolves
+ * from this record, at build and per request, and never from the
+ * environment: CI runs the tests with the repo secrets in its env
+ * (APP_NAME among them), so a test that read the environment would pass on
+ * a laptop and fail there. A name missing here takes its in-code default,
+ * as an unset binding does in the Worker. The values differ from those
+ * defaults, so a test that sees one proves the pin holds.
+ */
+export const testConfig = { APP_NAME: "Test App" } as const;
 
 /** Better Auth owns this table in production (BetterAuthMigrate); tests need only the columns the app reads. */
 const authUserTable = `CREATE TABLE user (id text PRIMARY KEY, name text NOT NULL, email text NOT NULL, emailVerified integer NOT NULL DEFAULT 0, image text, createdAt integer NOT NULL DEFAULT (unixepoch()), updatedAt integer NOT NULL DEFAULT (unixepoch()))`;
@@ -124,7 +136,11 @@ export const makeTestBackend = async () => {
     Alchemy.RuntimeContext.phantom,
   );
 
-  const { handler, dispose } = HttpRouter.toWebHandler(AppRoutesLive.pipe(Layer.provide(infrastructure)), { disableLogger: process.env.BACKEND_TEST_LOGS !== "1" });
+  // provideMerge, not provide: the layer build reads the pinned config, and
+  // so does every request, because the built context is each request's base.
+  const config = ConfigProvider.layer(ConfigProvider.fromUnknown(testConfig));
+  const app = AppRoutesLive.pipe(Layer.provide(infrastructure), Layer.provideMerge(config));
+  const { handler, dispose } = HttpRouter.toWebHandler(app, { disableLogger: process.env.BACKEND_TEST_LOGS !== "1" });
 
   const origin = "http://backend.localhost";
   // Alchemy serves a RuntimeContext per request; nothing in-process reads

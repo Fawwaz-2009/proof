@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { AppToolkit } from "../src/tools/index.ts";
-import { createAgentKey, makeTestBackend, type TestBackend, type TestUser } from "./support/backend.ts";
+import { createAgentKey, makeTestBackend, testConfig, type TestBackend, type TestUser } from "./support/backend.ts";
 import { callTool, mcpPost, rpcResult, statelessRequest } from "./support/mcp.ts";
 
 /**
@@ -38,7 +38,7 @@ describe("the session handshake (2025-03-26 to 2025-11-25)", () => {
     expect(response.headers.get("mcp-session-id")).toBeString();
     const { result } = await rpcResult(response);
     expect(result.protocolVersion).toBe("2025-06-18");
-    expect(result.serverInfo.name).toBe("App");
+    expect(result.serverInfo.name).toBe(testConfig.APP_NAME);
     expect(result.capabilities.tools).toBeDefined();
     expect(result.instructions).toContain("notes");
   });
@@ -62,7 +62,7 @@ describe("the session handshake (2025-03-26 to 2025-11-25)", () => {
 describe("the stateless protocol (2026-07-28)", () => {
   test("server/discover names the server and its protocol versions", async () => {
     const { result } = await rpcResult(await statelessRequest(backend, key, 1, "server/discover"));
-    expect(result._meta["io.modelcontextprotocol/serverInfo"].name).toBe("App");
+    expect(result._meta["io.modelcontextprotocol/serverInfo"].name).toBe(testConfig.APP_NAME);
     expect(result.supportedVersions).toEqual(["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"]);
     expect(result.capabilities.tools).toBeDefined();
   });
