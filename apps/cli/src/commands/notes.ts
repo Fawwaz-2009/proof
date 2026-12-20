@@ -77,14 +77,15 @@ const create = Command.make(
   "create",
   {
     title: Flag.String("title").pipe(Flag.withDescription("The note's title, 1 to 200 characters."), Flag.withSchema(NoteFields.title)),
-    body: Flag.String("body").pipe(Flag.withDescription("The note's text."), Flag.withSchema(NoteFields.body), Flag.withDefault("")),
+    // Optional with no default of its own: left out, the contract's default applies, as for every door.
+    body: Flag.String("body").pipe(Flag.withDescription("The note's text, up to 10,000 characters. Optional."), Flag.withSchema(NoteFields.body), Flag.optional),
     image: Flag.File("image").pipe(Flag.withDescription("An image to attach: PNG, JPEG, WebP or GIF, up to 10 MB."), Flag.optional),
   },
   Effect.fn(function* ({ title, body, image }) {
     const { url, json } = yield* root;
     const payload = new FormData();
     payload.append("title", title);
-    payload.append("body", body);
+    if (Option.isSome(body)) payload.append("body", body.value);
     if (Option.isSome(image)) payload.append("image", yield* imagePart(image.value));
     const note = yield* (yield* connect(url)).notes.createNote({ payload });
     yield* printResult(json, NoteView, note, (note) => `Created ${noteLine(note)}`);

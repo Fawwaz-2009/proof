@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import { Multipart } from "effect/http";
 import * as Schema from "effect/Schema";
 import { HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/http-api";
@@ -46,11 +47,15 @@ export type ListNotesResponse = typeof ListNotesResponse.Type;
 
 /**
  * The text fields of a note, shared by every door that creates one: the
- * multipart HTTP payload below, the MCP tool, and the CLI flags.
+ * multipart HTTP payload below, the MCP tool, and the CLI flags. Defaults
+ * live here and only here: a body left out decodes to "" whichever door
+ * the request came through, so no door can default differently.
  */
 export const NoteFields = {
   title: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)).annotate({ description: "The note's title, 1 to 200 characters." }),
-  body: Schema.String.check(Schema.isMaxLength(10_000)).annotate({ description: "The note's text, up to 10,000 characters. May be empty." }),
+  body: Schema.String.check(Schema.isMaxLength(10_000))
+    .annotate({ description: "The note's text, up to 10,000 characters. Optional: left out, the note has an empty body." })
+    .pipe(Schema.withDecodingDefaultKey(Effect.succeed(""))),
 };
 
 export const CreateNoteInput = Schema.Struct({

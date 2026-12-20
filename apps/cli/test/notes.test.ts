@@ -71,6 +71,14 @@ describe("notes", () => {
     expect([...backend.objects.values()].some((bytes) => bytes.byteLength === 8)).toBe(true);
   });
 
+  test("--body is optional, and a note without one gets the contract's default, not the CLI's", async () => {
+    const run = await cli(["notes", "create", "--title", "Title only", "--json"]);
+    expect(run.code).toBe(0);
+    expect(json(run)).toMatchObject({ title: "Title only", body: "" });
+    // The form carries no body at all: the server's schema fills it in.
+    expect([...(await run.requests[0]!.formData()).keys()]).toEqual(["title"]);
+  });
+
   test("flags are checked with the contract's schemas before any request", async () => {
     const run = await cli(["notes", "create", "--title", "", "--json"]);
     expect(run.code).toBe(2);

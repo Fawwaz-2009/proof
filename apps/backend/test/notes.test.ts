@@ -35,10 +35,11 @@ interface Note {
   readonly imageUrl: string | null;
 }
 
+/** The multipart form a browser sends; a field left out is not sent at all. */
 const noteForm = (fields: { readonly title: string; readonly body?: string; readonly image?: File }) => {
   const form = new FormData();
   form.set("title", fields.title);
-  form.set("body", fields.body ?? "");
+  if (fields.body !== undefined) form.set("body", fields.body);
   if (fields.image) form.set("image", fields.image);
   return form;
 };
@@ -83,6 +84,11 @@ describe("over HTTP", () => {
     expect([...backend.objects.values()].some((bytes) => bytes.byteLength === 8)).toBe(true);
   });
 
+  test("a body left out is the contract's default, an empty one", async () => {
+    const note = await createNote({ authorization: `Bearer ${adaKey}` }, { title: "Title only" });
+    expect(note).toMatchObject({ title: "Title only", body: "" });
+  });
+
   test("the contract's limits are a 400 ValidationError, before the domain runs", async () => {
     const response = await backend.fetch("/api/notes", { method: "POST", headers: { authorization: `Bearer ${adaKey}` }, body: noteForm({ title: "" }) });
     expect(response.status).toBe(400);
@@ -113,7 +119,7 @@ describe("over MCP", () => {
     expect(tools.destroyNote.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true, idempotentHint: true });
 
     expect(tools.showNote.inputSchema).toMatchObject({ type: "object", required: ["id"], properties: { id: { type: "string" } } });
-    expect(tools.createNote.inputSchema).toMatchObject({ type: "object", required: ["title", "body"] });
+    expect(tools.createNote.inputSchema).toMatchObject({ type: "object", required: ["title"], properties: { body: { type: "string", maxLength: 10_000 } } });
     expect(tools.createNote.inputSchema.properties.title).toMatchObject({ type: "string", minLength: 1, maxLength: 200 });
     expect(tools.showNote.outputSchema.type).toBe("object");
     expect(tools.listNotes.outputSchema).toMatchObject({ type: "object", required: ["notes"] });
@@ -133,6 +139,12 @@ describe("over MCP", () => {
 
     expect((await callTool(backend, adaKey, "destroyNote", { id })).structuredContent).toMatchObject({ id });
     expect((await callTool(backend, adaKey, "showNote", { id })).isError).toBe(true);
+  });
+
+  test("createNote takes a title alone, and the body defaults as it does over HTTP", async () => {
+    const created = await callTool(backend, adaKey, "createNote", { title: "Title only, over MCP" });
+    expect(created.isError).toBeFalsy();
+    expect(created.structuredContent).toMatchObject({ title: "Title only, over MCP", body: "" });
   });
 
   test("a missing note is the endpoint's declared NotFound, as a tool error", async () => {
