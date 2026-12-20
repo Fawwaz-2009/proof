@@ -1,0 +1,50 @@
+$ bun run cli login --url https://proof-pr-16.fawwaz.dev < key.txt      # the key on stdin; a terminal gets a hidden prompt
+Logged in to https://proof-pr-16.fawwaz.dev as 123456@dev.example.com. The key is saved in <scratch>/app-cli/config.json.
+(exit 0)
+config file: 600 config.json, directory 700
+
+$ bun run cli whoami
+123456@dev.example.com
+(exit 0)
+
+$ bun run cli notes create --title From\ the\ CLI --body Typed\ all\ the\ way\,\ with\ a\ picture. --image ./blue.png
+Created e601826e-9103-44b5-abba-d4aa46770165	2026-12-20 02:56	From the CLI [image]
+(exit 0)
+
+$ bun run cli notes list
+ID	CREATED	TITLE
+e601826e-9103-44b5-abba-d4aa46770165	2026-12-20 02:56	From the CLI [image]
+cade794e-8454-4f19-9244-929981b3314e	2026-12-20 02:54	From an agent
+(exit 0)
+
+$ bun run cli notes show e601826e-9103-44b5-abba-d4aa46770165 --json
+{"id":"e601826e-9103-44b5-abba-d4aa46770165","title":"From the CLI","body":"Typed all the way, with a picture.","createdAt":"2026-12-20T02:56:31.000Z","imageUrl":"https://<account>.r2.cloudflarestorage.com/proof-files-pr-16-kg6rn3bw35f5hv7w/images/e601826e-9103-44b5-abba-d4aa46770165/ddd0c739-be1a-4058-a54c-baf907b12b4b.png?X-Amz-Expires=900&X-Amz-Date=20261220T025634Z&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=[REDACTED]&X-Amz-SignedHeaders=host&X-Amz-Signature=[REDACTED]"}
+(exit 0)
+
+$ curl -s -o /dev/null -w '%{http_code} %{content_type} %{size_download} bytes' '<imageUrl from above>'
+200 image/png 74 bytes
+
+$ bun run cli notes show e601826e-9103-44b5-abba-d4aa46770165
+From the CLI
+id       e601826e-9103-44b5-abba-d4aa46770165
+created  2026-12-20T02:56:31.000Z
+image    https://<account>.r2.cloudflarestorage.com/proof-files-pr-16-kg6rn3bw35f5hv7w/images/e601826e-9103-44b5-abba-d4aa46770165/ddd0c739-be1a-4058-a54c-baf907b12b4b.png?X-Amz-Expires=900&X-Amz-Date=20261220T025635Z&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=[REDACTED]&X-Amz-SignedHeaders=host&X-Amz-Signature=[REDACTED]
+         (the link works for 15 minutes)
+
+Typed all the way, with a picture.
+(exit 0)
+
+$ bun run cli notes create --title '' --json
+(effect/cli prints the command's help here first; omitted)
+
+ERROR
+  Missing value for flag --title. Expected: Schema validation failed: Expected a value with a length of at least 1
+(exit 2)
+
+$ bun run cli notes delete e601826e-9103-44b5-abba-d4aa46770165
+Deleted e601826e-9103-44b5-abba-d4aa46770165	2026-12-20 02:56	From the CLI [image]
+(exit 0)
+
+$ bun run cli notes show e601826e-9103-44b5-abba-d4aa46770165
+Not found: nothing with that id belongs to you.
+(exit 3)

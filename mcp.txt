@@ -1,0 +1,66 @@
+# 1. initialize (2025-06-18 session handshake)
+$ curl -s https://proof-pr-16.fawwaz.dev/api/mcp -H 'authorization: Bearer ak_[REDACTED]' -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
+    -d '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}'
+HTTP 200
+mcp-session-id: e5b8166b-70a5-4961-9bd2-b6e9dbfe2c06
+content-type: application/json
+{"jsonrpc": "2.0", "id": 0, "result": {"protocolVersion": "2025-06-18", "capabilities": {"logging": {}, "tools": {"listChanged": true}, "completions": {}}, "serverInfo": {"name": "Proof", "version": "1.0.0"}, "instructions": "Tools for the notes of the account that owns this agent key: list, show, create and delete. Everything is scoped to that account. Images cannot be attached over MCP; use the HTTP API or the CLI for that."}}
+
+# 2. notifications/initialized
+$ curl -s https://proof-pr-16.fawwaz.dev/api/mcp -H 'authorization: Bearer ak_[REDACTED]' -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' -H 'mcp-session-id: e5b8166b-70a5-4961-9bd2-b6e9dbfe2c06' -H 'mcp-protocol-version: 2025-06-18' \
+    -d '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+HTTP 202
+
+# 3. tools/list (summarised: name, title, hints, input and output schema keys)
+$ curl -s https://proof-pr-16.fawwaz.dev/api/mcp -H 'authorization: Bearer ak_[REDACTED]' -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' -H 'mcp-session-id: e5b8166b-70a5-4961-9bd2-b6e9dbfe2c06' -H 'mcp-protocol-version: 2025-06-18' \
+    -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+HTTP 200
+  listNotes    'List notes'       readOnly=True destructive=False idempotent=True openWorld=False
+               input={}
+               output.required=['notes']  description="Lists the caller's notes, newest first. A note with an image carries a signed imageUrl that works for 15 minutes."
+  showNote     'Show a note'      readOnly=True destructive=False idempotent=True openWorld=False
+               input={"id":{"type":"string","description":"The note's id, as returned when it was listed or created."}}
+               output.required=['id', 'title', 'body', 'createdAt', 'imageUrl']  description="Returns one of the caller's notes by id. Fails with NotFound when no note has that id or it belongs to someone else."
+  createNote   'Create a note'    readOnly=False destructive=False idempotent=False openWorld=False
+               input={"title":{"type":"string","minLength":1,"maxLength":200,"description":"The note's title, 1 to 200 characters."},"body":{"type":"string","maxLength":10
+               output.required=['id', 'title', 'body', 'createdAt', 'imageUrl']  description='Creates a note owned by the caller, with a title and an optional body, and returns it.'
+  destroyNote  'Delete a note'    readOnly=False destructive=True idempotent=True openWorld=False
+               input={"id":{"type":"string","description":"The note's id, as returned when it was listed or created."}}
+               output.required=['id', 'title', 'body', 'createdAt', 'imageUrl']  description="Deletes one of the caller's notes, with its image, and returns the note as it was. This cannot be undone. Fails with NotFound when no note has that id or it belongs to someone else."
+
+# 4. tools/call createNote (success)
+$ curl -s https://proof-pr-16.fawwaz.dev/api/mcp -H 'authorization: Bearer ak_[REDACTED]' -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' -H 'mcp-session-id: e5b8166b-70a5-4961-9bd2-b6e9dbfe2c06' -H 'mcp-protocol-version: 2025-06-18' \
+    -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"createNote","arguments":{"title":"From an agent","body":"Written over MCP on the preview."}}}'
+HTTP 200
+{"jsonrpc": "2.0", "id": 2, "result": {"content": [{"type": "text", "text": "{\"id\":\"cade794e-8454-4f19-9244-929981b3314e\",\"title\":\"From an agent\",\"body\":\"Written over MCP on the preview.\",\"createdAt\":\"2026-12-20T02:54:57.000Z\",\"imageUrl\":null}"}], "structuredContent": {"id": "cade794e-8454-4f19-9244-929981b3314e", "title": "From an agent", "body": "Written over MCP on the preview.", "createdAt": "2026-12-20T02:54:57.000Z", "imageUrl": null}, "isError": false}}
+
+# 5. tools/call showNote (success)
+$ curl -s https://proof-pr-16.fawwaz.dev/api/mcp -H 'authorization: Bearer ak_[REDACTED]' -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' -H 'mcp-session-id: e5b8166b-70a5-4961-9bd2-b6e9dbfe2c06' -H 'mcp-protocol-version: 2025-06-18' \
+    -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"showNote","arguments":{"id":"cade794e-8454-4f19-9244-929981b3314e"}}}'
+HTTP 200
+{"jsonrpc": "2.0", "id": 3, "result": {"content": [{"type": "text", "text": "{\"id\":\"cade794e-8454-4f19-9244-929981b3314e\",\"title\":\"From an agent\",\"body\":\"Written over MCP on the preview.\",\"createdAt\":\"2026-12-20T02:54:57.000Z\",\"imageUrl\":null}"}], "structuredContent": {"id": "cade794e-8454-4f19-9244-929981b3314e", "title": "From an agent", "body": "Written over MCP on the preview.", "createdAt": "2026-12-20T02:54:57.000Z", "imageUrl": null}, "isError": false}}
+
+# 6. tools/call showNote with an id that is not yours (the contract's declared NotFound, as a tool error)
+$ curl -s https://proof-pr-16.fawwaz.dev/api/mcp -H 'authorization: Bearer ak_[REDACTED]' -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' -H 'mcp-session-id: e5b8166b-70a5-4961-9bd2-b6e9dbfe2c06' -H 'mcp-protocol-version: 2025-06-18' \
+    -d '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"showNote","arguments":{"id":"no-such-note"}}}'
+HTTP 200
+{"jsonrpc": "2.0", "id": 4, "result": {"content": [{"type": "text", "text": "{\"_tag\":\"NotFound\"}"}], "isError": true}}
+
+# 7. tools/call createNote with a blank title (checked against the contract's schema)
+$ curl -s https://proof-pr-16.fawwaz.dev/api/mcp -H 'authorization: Bearer ak_[REDACTED]' -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' -H 'mcp-session-id: e5b8166b-70a5-4961-9bd2-b6e9dbfe2c06' -H 'mcp-protocol-version: 2025-06-18' \
+    -d '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"createNote","arguments":{"title":"","body":""}}}'
+HTTP 200
+{"jsonrpc": "2.0", "id": 5, "error": {"code": -32602, "message": "Invalid parameters for tool 'createNote': Expected a value with a length of at least 1\n  at [\"title\"]"}}
+
+# 8. stateless protocol (2026-07-28): server/discover, no session
+$ curl -s https://proof-pr-16.fawwaz.dev/api/mcp -H 'authorization: Bearer ak_[REDACTED]' -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' -H 'mcp-protocol-version: 2026-07-28' -H 'mcp-method: server/discover' \
+    -d '{"jsonrpc":"2.0","id":6,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
+HTTP 200
+{"supportedVersions": ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"], "serverInfo": {"name": "Proof", "version": "1.0.0"}}
+
+# 9. stateless tools/call listNotes
+$ curl -s https://proof-pr-16.fawwaz.dev/api/mcp -H 'authorization: Bearer ak_[REDACTED]' -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' -H 'mcp-protocol-version: 2026-07-28' -H 'mcp-method: tools/call' -H 'mcp-name: listNotes' \
+    -d '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"listNotes","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
+HTTP 200
+isError=False; 1 note(s): 'From an agent'
+
