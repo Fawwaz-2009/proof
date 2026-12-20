@@ -75,9 +75,10 @@ export default class Backend extends Cloudflare.Worker<Backend>()(
     const rateLimits = yield* Effect.provide(RateLimits, RateLimits.Live);
 
     // Better Auth: its own framework, mounted as a raw catch-all before the
-    // typed API. Tier 2 sits in front: 5 auth requests per minute per IP.
-    // Every auth request can cost a real email, so floods stop here before
-    // Better Auth's per-route D1 limits even run.
+    // typed API. Tier 2 sits in front: about 5 auth requests a minute per
+    // IP, best-effort. Cloudflare counts per location and eventually, so a
+    // burst can get well past it. What bounds email sends is Better Auth's
+    // own D1-backed per-route limits underneath (config/auth.ts).
     const AuthRoutesLive = HttpRouter.addAll([
       HttpRouter.route(
         "*",

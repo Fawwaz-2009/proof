@@ -292,8 +292,10 @@ creation), and a revoke. Two middlewares, chosen per group:
   when no key is sent, both providing the same `CurrentUser`. A presented
   key never falls back to the session. Unknown, revoked and expired keys
   get the same 401, and failed attempts count against the auth rate-limit
-  tier keyed `agent-key:<ip>` (429 once spent); valid keys are never
-  counted.
+  tier keyed `agent-key:<ip>`; valid keys are never counted. That limit is
+  best-effort (Cloudflare counts per location and eventually, so attempts
+  can run well past 5 a minute before a 429); keys are 256 random bits,
+  and that is what makes guessing one hopeless, not the limit.
 
 `/api/mcp` takes keys only, never the session.
 
