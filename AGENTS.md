@@ -73,6 +73,8 @@ literal name. Never deploy another stage name to a real domain.
     alchemy deploy --stage X     # provision + deploy a stage
     cd apps/backend && tsc       # backend typecheck
     cd apps/web && tsc           # web typecheck
+    bun run test                 # bun test: backend (HTTP, MCP, docs), CLI, web contract
+    bun run cli --help           # the CLI, against any stage (see Agent doors)
 
 ## The two phases
 
@@ -124,10 +126,15 @@ methods carry only `CurrentUser` at runtime. Three rules follow:
 | Controller      | `src/controllers/` | yields services, adapts payloads to domain inputs           |
 | Domain          | `src/domain/`      | business rules as an Effect service; yields config services |
 | View            | `src/views/`       | `buildXxxView` factories: domain row → wire shape with URLs |
+| Tools           | `src/tools/`       | MCP tools cut from endpoints; handlers call the domain      |
 | Config services | `config/`          | infra resources wrapped as services (see below)             |
 
-Dependency direction: controller → domain → config services. Resources appear
-only inside `config/`; nothing above depends on alchemy types.
+Dependency direction: controller → domain → config services, and tool →
+domain the same way. Resources appear only inside `config/`; nothing above
+depends on alchemy types. `src/app.ts` composes the doors (the HttpApi,
+`/api/mcp`, the docs) with the middlewares and domain services they share,
+leaving only infrastructure for `worker.ts` to provide; the backend tests
+provide in-memory stand-ins for the same composition.
 
 ## The service idiom
 
@@ -179,19 +186,23 @@ init / the discharge edge):
 ## Validation placement
 
 - The contract schema declares shape and the declared limits (for multipart:
-  `HttpApiSchema.asMultipart({ maxFileSize, maxTotalSize })` — the parser
-  enforces them mid-stream and rejects before the domain runs).
-- The domain enforces reality: actual byte size, ownership, business rules.
-  Ownership checks are uniform 404s ("does not exist apart from its owner").
+  `HttpApiSchema.asMultipart({ maxTotalSize })` — the parser enforces it
+  mid-stream and rejects before the domain runs).
+- The domain enforces reality: ownership, business rules. Ownership checks
+  are uniform 404s ("does not exist apart from its owner"). A rule only one
+  door's input can break stays at that door: only multipart carries image
+  bytes, so the notes controller checks an image's exact size.
 - Views never contain storage keys or infra types; they expose URLs.
 
 ## Images / uploads (multipart through the app)
 
 `POST /api/notes` is a multipart endpoint (`HttpApiSchema.asMultipart`): the
-contract schema enforces content-type whitelist and per-file/request size
-limits (makeFilter + parser limits, rejected before the domain runs), the
-controller reads the persisted file part via the in-memory filesystem
-(`config/memory-fs.ts`), the domain puts bytes to R2 and writes the row, and
+contract schema enforces the content-type whitelist (makeFilter) and bounds
+the whole request (the parser's maxTotalSize: the image limit plus room for
+the text fields and the multipart framing, rejected mid-stream before the
+domain runs), the controller reads the persisted file part via the
+in-memory filesystem (`config/memory-fs.ts`) and holds the image to its
+exact limit, the domain puts bytes to R2 and writes the row, and
 the view exposes `imageUrl` from `Files.signReadUrl`: a presigned R2 GET URL
 (15-min TTL). Deployed, signing uses the ceremony-minted S3 credentials
 (aws4fetch) against real R2. Under `alchemy dev`, signing goes through
@@ -228,17 +239,21 @@ Credential + memory rules:
   that name collides with alchemy's own env handling and every request
   500s; read the ambient value instead.
 - `config/memory-fs.ts` holds in-flight upload bytes in the isolate (128MB
-  shared across concurrent requests). `maxFileSize` bounds a single request;
-  keep concurrent in-flight uploads x maxFileSize well under 128MB. Verified
+  shared across concurrent requests). `maxTotalSize` bounds a single request;
+  keep concurrent in-flight uploads x maxTotalSize well under 128MB. Verified
   by `apps/backend/test/memory-fs.test.ts` (bun test): 16 concurrent 1MB
   uploads per wave, zero residue across waves.
 - For large files, switch the endpoint payload to
   `HttpApiSchema.asMultipartStream` (constant memory, manual part handling) —
   the frontend contract does not change.
-- Schema decode failures surface as a typed 400 `ValidationError` with the
-  checker's message via `SchemaErrorHandlerLive`
-  (`HttpApiMiddleware.layerSchemaErrorTransform`). Oversize uploads render a
-  built-in 413 (defect-rendered; not transformable).
+- Refused requests surface as a typed 400 `ValidationError` via
+  `SchemaErrorHandlerLive` (`src/middlewares/schema-error.ts`): schema
+  decode failures with the checker's message, and the multipart parser's
+  limits, which it raises as a defect, with the limit that was hit, read
+  from the endpoint's own `asMultipart` declaration. Do not declare
+  `maxFileSize` to hold a file to an exact size: the parser counts the
+  part's own headers toward it, so a file of exactly the limit fails.
+  Check the size where the file is read, as the notes controller does.
 
 ## Auth
 
@@ -262,6 +277,135 @@ another address's code. Production ignores the format and mails a
 random code. When testing anything that can really send, use a
 real, verified inbox supplied at test time (env or secret), never an
 address committed to the source tree.
+
+Agent keys (`src/domain/agent-keys.ts`) are the other way in: the stack
+name in lowercase and `_ak_` (`proof_ak_` for `STACK = "Proof"` in
+`identity.ts`), 32 random bytes in base62 and a CRC32 checksum, shaped so
+secret scanners can recognise a leaked one (the format is
+`src/contracts/agent-key-format.ts`). The prefix derives from STACK, the
+literal set once at clone time, so a product rename (APP_NAME, APP_SLUG)
+never strands an issued key, and there is no prefix to rename by hand. A
+key is shown once at creation and stored as a SHA-256 (a high-entropy
+token needs no slow hash), with a short visible prefix, created and
+last-used times, an optional expiry (1 to 365 days, set at creation), and
+a revoke. Two middlewares, chosen per group:
+
+- `Authenticated`: the session only. Key management, and anything you
+  add like a profile, billing, or whatever grants or widens access. Its security scheme
+  is the session cookie, so the API docs say so; the cookie is not read
+  by that declaration: Better Auth still resolves the session.
+- `AgentAuthenticated`: `Authorization: Bearer <key>`, or the session
+  when no key is sent, both providing the same `CurrentUser`. A presented
+  key never falls back to the session. Unknown, revoked and expired keys
+  get the same 401, and failed attempts count against the auth rate-limit
+  tier keyed `agent-key:<ip>`; valid keys are never counted. That limit is
+  best-effort (Cloudflare counts per location and eventually, so attempts
+  can run well past 5 a minute before a 429); keys are 256 random bits,
+  and that is what makes guessing one hopeless, not the limit.
+
+`/api/mcp` takes keys only, never the session.
+
+A write (anything but GET and HEAD) that rides the session must come from
+the site's own pages: when the browser's `Sec-Fetch-Site` says anything
+but `same-origin`, both middlewares refuse it with a 401 before the
+session is consulted. A browser too old to send that header (Safari
+before 16.4) still sends `Origin` with a write, so without the header an
+Origin on any host but the request's own is refused the same way. A page
+on another host of the same site (every preview is one) could otherwise
+send a simple POST that carries the SameSite=Lax cookie. Requests with
+neither header, and every agent-key request, are unaffected.
+
+Every door also provides `CurrentCredential`: the session, or the agent
+key (id, name, prefix) the request carried, and stamps it on the
+request's log lines. Domain code that must tell callers apart, say for an
+audit trail, yields it; nothing else has to mention it. Keys have no
+scopes yet. When they get them, the check goes in `agentKeyOwner`
+(`src/middlewares/authentication.ts`), the one function every door
+resolves a key through.
+
+## Agent doors: every resource ships three
+
+A resource that agents operate ships three doors in one PR: HTTP endpoints
+(the contract), MCP tools (`src/tools/`), and CLI commands (`apps/cli`),
+each with tests. Notes is the exemplar: copy its files, never a new shape.
+
+- Every door calls the same domain method. Tools and commands never call
+  the app over HTTP from inside the Worker, and never re-implement a rule:
+  owner scoping (uniform 404s) lives in the domain, so it holds for every
+  door at once.
+- Agent-operated groups take `.middleware(AgentAuthenticated)`; see Auth
+  for what stays session-only.
+- Annotate every endpoint with
+  `OpenApi.annotations({ summary, description })`. The summary is the
+  docs title and the tool title; the description is what an agent reads
+  to decide on a call, so write it for one: what it does, what it
+  returns, what each failure means.
+- A tool is `endpointTool(Endpoint)`: name, title, description, success
+  and failure come from the endpoint, and the hints from the method (GET
+  read-only and idempotent, DELETE destructive). Its parameters are the
+  endpoint's whole input: path params, query and JSON payload fields in
+  one struct. An input a JSON tool call cannot carry is never dropped:
+  a multipart payload or declared headers will not compile without
+  `{ parameters }`. A non-struct part, or a field in two places, throws
+  at startup. createNote is multipart, so its tool takes
+  `Schema.Struct(NoteFields)` and no image (images stay HTTP and CLI
+  only). A new resource never touches `src/mcp.ts`.
+- A command validates its flags with the contract's field schemas
+  (`Flag.withSchema(NoteFields.title)`), calls the typed client, and
+  prints through `printResult`: readable text by default, the endpoint's
+  success schema as JSON under `--json`. It never prints the key. A new
+  contract error fails the CLI's build until it has an exit code in
+  `contractFailures` (`apps/cli/src/errors.ts`).
+
+Files a new resource `x` touches (under `apps/backend` unless noted):
+
+| File                                                    | Change                                                            |
+| ------------------------------------------------------- | ----------------------------------------------------------------- |
+| `config/database/schema.ts` + `migrations/<generated>/` | the table; `bun run db:generate <name>`, then commit both         |
+| `src/contracts/x.ts`, `src/contracts/index.ts`          | annotated endpoints and the group; `.add(XApi)`                   |
+| `src/domain/x.ts`, `src/app.ts`                         | the service; `Layer.provide(XLive)` in `AppRoutesLive`            |
+| `src/views/x.builder.ts`                                | only when the wire shape differs from the row                     |
+| `src/controllers/x.ts`, `src/controllers/index.ts`      | the handlers; add them to `ApiHandlers`                           |
+| `src/tools/x.ts`, `src/tools/index.ts`                  | toolkit and handlers; add them to `AppToolkit`, `AppToolHandlers` |
+| `apps/cli/src/commands/x.ts`, `apps/cli/src/program.ts` | the command group; add it to `withSubcommands`                    |
+| `test/x.test.ts`, `apps/cli/test/x.test.ts`             | the tests below                                                   |
+
+Run `bun run db:generate <name>` before the first `bun run dev`: the dev
+deploy generates a migration itself when the schema is ahead of the
+snapshots, under a random name. Generated migrations are not formatted
+(`.prettierignore`), so `bun run check` passes on them as written.
+
+`test/doors.test.ts` reads the contract and the toolkit and checks, for
+every endpoint and tool at once: a 401 without a credential, the same 401
+for a revoked key (even beside a session), session-only endpoints refusing
+keys, a summary and description on every endpoint, and every tool's title,
+description and hints matching its endpoint. A new resource gets those
+cases without writing them. Its own tests (`bun run test`; `bun run check`
+runs it) are what only it knows:
+
+- HTTP: every endpoint as the owner, with a key and with the session.
+- Owner scoping: user A's key gets a 404 for user B's rows over HTTP,
+  MCP and the CLI, and the rows stay untouched.
+- MCP: tools/list carries its schemas; tools/call returns a success and a
+  declared failure (`isError`).
+- CLI: each command against the test backend, as text and as `--json`.
+
+Copy `apps/backend/test/notes.test.ts` and `apps/cli/test/notes.test.ts`.
+`makeTestBackend()` (`@app/backend/testing`) runs the real `AppRoutesLive`
+over bun:sqlite with the committed migrations applied, and in-memory auth,
+files and rate limits: `signIn(email)` returns a user with a session
+cookie, `createAgentKey(backend, user)` mints a key, and `backend.fetch`
+is the whole app. `test/support/mcp.ts` speaks JSON-RPC to it, and
+`makeCli(backend, dir, env)` (`apps/cli/test/support/cli.ts`) runs the
+real command tree against it. `mcp.test.ts`, `cli.test.ts`,
+`docs.test.ts` and `doors.test.ts` cover the transport, the CLI's own
+commands, the docs and the doors; a new resource never edits them.
+
+Tests never read the environment. CI runs them with the repo secrets in
+its env, so a test that did would pass locally and fail there. The
+backend's `Config` resolves from `testConfig` in the harness, and the
+CLI's from the `env` given to `makeCli`. A value a test asserts goes in
+one of those, not in a default it hopes is unset.
 
 ## Web forms
 
@@ -288,11 +432,12 @@ never through `Effect.runPromise` on the typed client inside a component:
   `select` decodes it, so rows and errors cross SSR as class instances.
   Never strip prototypes by hand. Verified by
   `apps/web/test/contract.test.ts` (bun test).
-- Route loaders warm the cache and return nothing:
-  `await queryClient.query(...)`, never `return`. `query()` applies
-  `select`, so its value holds class instances, and SSR cannot serialize
-  those as loader data. The page renders on the server, then hydration
-  fails and it goes blank.
+- Route loaders warm the cache and return nothing but plain JSON:
+  `await queryClient.query(...)`, never `return` its value. `query()`
+  applies `select`, so its value holds class instances, and SSR cannot
+  serialize those as loader data. The page renders on the server, then
+  hydration fails and it goes blank. A plain value only the server knows
+  (the agent-keys page returns the site's origin) is fine.
 - A mutation's `onSuccess` also runs for declared failures: check
   `Result.isSuccess` before resetting a form or invalidating.
 

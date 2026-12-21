@@ -36,6 +36,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun install
       - run: bun run typecheck
+      - run: bun run test
       - name: Preflight — prod requires its credentials
         run: bun scripts/ci/preflight.ts
       - name: Deploy prod (migrate + ship)

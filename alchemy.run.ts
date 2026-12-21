@@ -46,7 +46,8 @@ export default Alchemy.Stack(
     const bucket = yield* FilesBucket;
     const backend = yield* Backend;
     const website = yield* Website;
-    // CI preview deploys announce their stage URL on the PR. The comment is
+    // CI preview deploys announce their stage URL on the PR, with the agent
+    // doors that hang off it (the MCP endpoint, the API docs). The comment is
     // a state-tracked resource: the constant logical id updates the same
     // comment on every push, and its body reads the Website resource's real
     // url output, so it can never drift from the deployed hostname. Local
@@ -59,6 +60,8 @@ export default Alchemy.Stack(
         issueNumber: Number(process.env.PULL_REQUEST),
         body: Output.interpolate`
           ⚡ **Preview:** ${website.url} · stage \`${process.env.STAGE ?? `pr-${process.env.PULL_REQUEST}`}\` · \`${(process.env.GITHUB_SHA ?? "").slice(0, 7)}\`
+
+          **MCP:** \`${website.url}/api/mcp\` · **API docs:** ${website.url}/api/docs
 
           _This comment updates automatically with each push._
         `,

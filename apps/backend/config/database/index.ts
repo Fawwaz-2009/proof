@@ -21,7 +21,7 @@ export const d1Database = Effect.gen(function* () {
 });
 
 /** Relations for the typed relational-query API (`db.query.*`). */
-const relations = defineRelations(schema);
+export const relations = defineRelations(schema);
 
 export class AppDatabase extends Context.Service<AppDatabase>()("AppDatabase", {
   make: Effect.gen(function* () {

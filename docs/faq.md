@@ -12,7 +12,9 @@ Status: draft. Grows as decisions land.
 **How do I rename my product?**
 Set `APP_NAME` (what people read) and `APP_SLUG` (the hostname prefix) in
 `.env`, then redeploy. Every hostname re-derives; nothing in the database
-holds an absolute URL.
+holds an absolute URL. Agent keys keep working: their prefix comes from
+the stack name (`proof_ak_` for `Proof`), which a product rename never
+touches.
 
 **What is the difference between the slug, the domain, and the name?**
 A hostname has two parts: who you are and where you live. All three live
@@ -20,15 +22,18 @@ in env, because that is where a product rename happens: `APP_SLUG` is who
 you are (the hostname prefix), `ROOT_DOMAIN` is where you live (the zone),
 and `APP_NAME` is what people read. Change them in `.env`, redeploy, and
 every hostname re-derives; nothing in code or the database carries the
-old identity.
+old name or slug. Agent keys carry the stack name instead, which stays.
 
 **Why can't I rename the stack name (`STACK` in `identity.ts`)?**
 The stack name is the infrastructure's memory: the scope under which
 alchemy remembers every resource it made. Rename it and the next deploy
 finds an empty scope and builds a new, empty database and bucket beside
 the old ones. Users, sessions, rows: orphaned. It is the one literal in
-the repo; everything else derives from it or reads env. Product renames
-happen in `APP_SLUG` and `APP_NAME`, never here.
+the repo; everything else derives from it or reads env. The agent-key
+prefix derives from it (`Proof` makes `proof_ak_`), which is why a key
+can never be stranded: the prefix changes only with the stack, and a new
+stack starts with an empty database, so no issued key outlives it anyway.
+Product renames happen in `APP_SLUG` and `APP_NAME`, never here.
 
 ## The loop
 
@@ -130,6 +135,92 @@ the component that owns the form. The delete button
 its error display live beside its two lines of UI. Supporting UI lives in
 the dash-prefixed `-components` folder next to the route, which TanStack
 Router excludes from the route tree.
+
+## Agents
+
+**Why agent keys and not OAuth?**
+A key is one row, one hash and one header, and it works the same for an
+MCP client, the CLI, curl and CI. MCP's OAuth flow means running an
+authorization server inside the app: discovery documents, client
+registration, consent, token refresh and revocation, each one more
+surface to secure and test, and clients implement the dance unevenly. A
+key costs the person one copy and paste, is revoked per agent from the
+Agent keys page, and asks a fresh clone for no new credential or setup
+step. What a key cannot do is scope itself: it acts as the account on
+every resource agents operate, and never on keys or on anything like a
+profile or billing you add, which stay behind the browser session. When
+the app needs third-party
+clients acting for people who never see a key, OAuth is the upgrade, and
+it plugs into one place: the `AgentAuthenticated` middleware, which turns
+a credential into the current user.
+
+**Why do agent keys have no scopes?**
+Because nothing needs them yet, and every scope is a rule each door must
+honor. A key acts as its owner on the resources agents operate and on
+nothing else: keys, and anything like a profile or billing you add, stay
+behind the browser session, so a leaked key cannot mint another or lock
+the owner out. What bounds a leak today is revocation, an optional expiry,
+keys that never work on another stage, and a format secret scanners
+recognise. The room for scopes is already there: every door resolves a
+key through one function, `agentKeyOwner`
+(`src/middlewares/authentication.ts`), and that is where a scope check
+goes, before the domain runs.
+
+**Why does MCP live in the backend Worker?**
+Because the tools must call the domain, and the domain lives there, built
+at init from the D1 binding, the bucket and the auth instance. A separate
+MCP Worker would reach the domain over a binding or HTTP: a second hop, a
+second auth check, a second deploy unit, and a second place for owner
+scoping to drift. Inside the backend a tool handler is one line that calls
+the controller's own domain method. It also costs nothing new: no Worker,
+binding or Cloudflare product, and the website already forwards `/api/*`,
+so `/api/mcp` is public on every stage without touching the web app.
+
+**Why is the MCP endpoint stateless?**
+A Worker isolate cannot keep a server running between requests, and two
+requests can land on two isolates. So each request builds a fresh server
+for the key's owner, answers, and is gone. Clients on the 2026-07-28
+protocol are stateless by design; older ones expect `initialize` to open
+a session, so the endpoint replays an `initialize` before each of their
+requests and ignores the session id they echo. The tools keep nothing per
+session (no subscriptions, no resources), so the replay loses nothing.
+Real sessions would need Durable Objects, a Cloudflare product the stack
+does not use.
+
+**Why do the doors share the domain code?**
+Because the domain is where the rules are. Owner scoping, the checks on
+what is really uploaded, and the uniform 404s are written once in
+`domain/notes.ts`, and they hold for HTTP, MCP and the CLI because all
+three call it: a door that re-implemented them would drift, and an agent
+would find the door where a rule is missing. The CLI is a client of the
+HTTP API (the typed client derived from the contract), and each MCP tool
+is cut from a contract endpoint, so the names, descriptions and schemas
+an agent sees are the ones in the docs.
+
+**Why are the tools and commands written per resource, not generated?**
+Half of each is generated already. `endpointTool` takes a tool's name,
+title, description, schemas and hints from its endpoint, and a command's
+flags validate with the contract's field schemas and print with the
+endpoint's success schema. What stays hand-written is what generates
+badly: which domain method a tool calls (generating it means calling the
+app over HTTP from inside itself, or reaching into the controllers), and
+how a command reads and prints (a generated CLI takes `--payload-title`
+and prints raw JSON). Per resource that is a tools file of about 30 lines and a
+commands file of about 60, copied from notes, plus one line in each index.
+
+**Are the API docs public on production?**
+Yes, on every stage. They render the contract, which the website's
+browser bundle already ships, so hiding them would hide nothing anyone
+cannot read from the JavaScript. They show shapes, never data: every
+operation still needs an agent key or a session, and the page holds no
+credentials (to try a request, you paste your own key). The page is served
+on the session's origin, so its one script, Scalar from jsDelivr, is
+pinned by an integrity hash: the browser runs those bytes or none. Public
+docs are
+what make an integration self-serve: point a person or an agent at
+`/api/docs` and they can build against it. If an app ever adds endpoints
+whose existence is itself sensitive, gate the docs routes on the session
+instead of removing them.
 
 ## The two phases
 

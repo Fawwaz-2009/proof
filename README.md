@@ -147,8 +147,13 @@ concept) are answered in [docs/faq.md](docs/faq.md).
   `@proof/backend/contract` and derives its typed client from them: no
   hand-written URLs, no response decoding.
 - **Demo resource** ("notes"): rows in D1, optional attachments as private R2
-  objects, every endpoint owner-scoped by the session user id. Sign in at
+  objects, every endpoint owner-scoped by the current user's id. Sign in at
   `/login`, then use `/demo`.
+- **Agent doors**: every resource agents operate is also a set of MCP tools
+  (`/api/mcp`) and CLI commands (`apps/cli`), calling the same domain code
+  as the HTTP endpoints, authenticated with agent keys made at
+  `/agent-keys`. The API reference is generated from the contract at
+  `/api/docs`. See [Agents](#agents).
 
 ## Authentication and email
 
@@ -173,6 +178,26 @@ Never point a live send at a fake or placeholder address (`test.local`,
 `example.com`, invented inboxes): bounces permanently damage the sending
 domain's reputation. When testing real delivery, use an inbox you control
 and verify it first under Email Routing > Destination addresses.
+
+## Agents
+
+Agents and scripts reach the app through three doors, each acting as one
+account: an MCP endpoint (`/api/mcp`), a CLI (`bun run cli --help`), and
+the HTTP API (reference at `/api/docs`, generated from the contract). All
+three call the same domain code, so they see exactly what that account
+sees.
+
+Sign in and open **Agent keys** (`/agent-keys`) to create a key: it is
+shown once, can expire, and stops working on the next request once
+revoked. The page shows how to connect each door with it. Keys work on
+the resources agents operate, never on keys or on anything like a profile
+or billing you add: those stay behind the browser session. Keys are per
+stage, so a preview key never works on production, and each preview's PR
+comment lists its MCP and docs URLs.
+
+How the doors are built and tested, and the checklist for adding a
+resource, are in [AGENTS.md](AGENTS.md#agent-doors-every-resource-ships-three);
+the reasons behind them are in [docs/faq.md](docs/faq.md#agents).
 
 ## Addresses and stages
 
@@ -239,7 +264,7 @@ hostname, and capture-only email; only `prod` sends real email.
 ## Verification gate
 
 ```sh
-bun run check    # lint + typecheck (iac, backend, web) + format + build
+bun run check    # lint + typecheck (iac, backend, web, cli) + format + test + build
 ```
 
 ## Continuous deployment
@@ -248,7 +273,8 @@ Two GitHub Actions workflows ship with the template (`.github/workflows/`),
 plus one merge blocker:
 
 - **PR preview**: every pull request deploys a fully isolated `pr-<n>` stage
-  (own Workers, D1, R2; email captured) and posts the preview URL on the PR.
+  (own Workers, D1, R2; email captured) and posts the preview URL on the PR,
+  with its MCP and API docs URLs.
   Closing the PR destroys the stage, and the destroy job refuses any
   non-`pr-*` stage.
 - **Prod CD**: merges to `main` deploy production, migrations riding the
@@ -306,10 +332,11 @@ projects, two agents, one machine: no clashes.
 ```
 alchemy.run.ts        the stack: providers + state + yield the units
 website.ts            the frontend deploy unit (rootDir apps/web)
-apps/backend/         the private Worker (contracts, views, domain, controllers, db, migrations)
+apps/backend/         the private Worker (contracts, views, domain, controllers, tools, db, migrations)
 apps/backend/config/  the infra room: D1/R2/bucket declarations + tags, stage switches,
                       auth options, dev-port + domain derivation (route manifest: inline in worker.ts)
 apps/web/             the public site (routes, typed client, auth gate)
+apps/cli/             the CLI (effect/cli, typed client from the contract): bun run cli
 docs/faq.md           the decisions ledger, question-shaped
 patches/              better-auth + kysely D1-introspection fixes (bun patchedDependencies)
 scripts/wt.ts         the worktree helper

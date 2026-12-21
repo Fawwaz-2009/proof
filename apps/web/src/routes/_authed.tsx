@@ -1,4 +1,4 @@
-import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
+import { Link, Outlet, createFileRoute, redirect } from "@tanstack/react-router";
 import { authClient } from "../auth-client.ts";
 import { getAppMeta } from "./__root";
 import { getSession } from "../auth.functions.ts";
@@ -32,9 +32,25 @@ function AuthenticatedLayout() {
     <div className="min-h-svh">
       <header className="border-b border-zinc-200 dark:border-zinc-800">
         <div className="mx-auto flex max-w-5xl items-center justify-between px-6 py-3">
-          <a href="/" className="font-bold tracking-tight">
-            {appName}
-          </a>
+          <nav className="flex items-center gap-5">
+            <a href="/" className="font-bold tracking-tight">
+              {appName}
+            </a>
+            <Link
+              to="/demo"
+              className="text-sm text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-50"
+              activeProps={{ className: "font-semibold text-zinc-950 dark:text-zinc-50" }}
+            >
+              Notes
+            </Link>
+            <Link
+              to="/agent-keys"
+              className="text-sm text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-50"
+              activeProps={{ className: "font-semibold text-zinc-950 dark:text-zinc-50" }}
+            >
+              Agent keys
+            </Link>
+          </nav>
           <button
             type="button"
             onClick={signOut}

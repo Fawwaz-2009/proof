@@ -63,6 +63,21 @@ const makeNotes = Effect.gen(function* () {
         return { notes: yield* Effect.all(rows.map(buildNoteView), { concurrency: "unbounded" }) };
       }),
 
+    /** One note the caller owns. Absent and someone else's are one uniform 404. */
+    showNote: (id: string) =>
+      Effect.gen(function* () {
+        const user = yield* CurrentUser;
+        const rows = yield* db
+          .select()
+          .from(Note)
+          .where(and(eq(Note.id, id), eq(Note.userId, user.id)))
+          .limit(1)
+          .pipe(Effect.orDie);
+        const row = rows[0];
+        if (!row) return yield* new HttpApiError.NotFound();
+        return yield* buildNoteView(row);
+      }),
+
     destroyNote: (id: string) =>
       Effect.gen(function* () {
         const user = yield* CurrentUser;

@@ -1,12 +1,17 @@
 import * as Cloudflare from "alchemy/Cloudflare";
-import { Context, Effect, Layer, Option } from "effect";
+import { Context, Effect, Layer } from "effect";
 import type { HttpServerRequest } from "effect/http/HttpServerRequest";
 import { HttpServerResponse } from "effect/http";
 
 /**
  * Edge rate limits, backed by Cloudflare Rate Limit bindings (period must be
- * 10 or 60 seconds; counters are local to a Cloudflare location and
- * eventually consistent: an abuse clamp, not an accounting system).
+ * 10 or 60 seconds). Best-effort: Cloudflare counts per location and
+ * eventually, so requests can run well past a limit before it answers 429
+ * (on a deployed stage, 20 failed attempts in 30 seconds all got through).
+ * An abuse clamp, not an accounting system and not a security boundary:
+ * nothing may depend on it to hold. Agent keys are 256 random bits, which
+ * is what makes guessing one hopeless. A strict cap would need a Durable
+ * Object per key or IP.
  *
  * Two tiers:
  *
@@ -48,6 +53,24 @@ export const AuthRateLimit = Cloudflare.RateLimit("AuthRateLimit", {
  */
 export const clientIp = (request: HttpServerRequest): string => request.headers["x-client-ip"] ?? request.headers["cf-connecting-ip"] ?? "unknown";
 
+/**
+ * Fail-open: the limiter is abuse protection, not a business rule. If the
+ * binding fails (or the local runtime lacks it), the request goes through
+ * rather than the API going down, and the logs say so: a broken binding
+ * must not look like a quiet day.
+ */
+export const failOpen =
+  (tier: string) =>
+  <E, R>(limit: Effect.Effect<{ readonly success: boolean }, E, R>) =>
+    limit.pipe(
+      Effect.catch((error) =>
+        Effect.logWarning(`The ${tier} rate limit is unavailable, so the request is allowed.`).pipe(
+          Effect.annotateLogs({ error: String(error) }),
+          Effect.as({ success: true }),
+        ),
+      ),
+    );
+
 const tooManyRequests = HttpServerResponse.text("Too Many Requests", {
   status: 429,
   headers: { "retry-after": "60" },
@@ -59,22 +82,9 @@ export class RateLimits extends Context.Service<RateLimits>()("RateLimits", {
     // request-scoped RuntimeContext alchemy serves per call.
     const globalLimiter = yield* GlobalRateLimit;
     const authLimiter = yield* AuthRateLimit;
-    // Fail-open: the limiter is abuse protection, not a business rule. If the
-    // binding is unavailable (or the local runtime lacks it), allow the
-    // request through rather than take the API down.
-    const allowAll = { success: true };
-
     return {
-      global: (key: string) =>
-        Effect.map(
-          Effect.option(globalLimiter.limit({ key })),
-          Option.getOrElse(() => allowAll),
-        ),
-      auth: (key: string) =>
-        Effect.map(
-          Effect.option(authLimiter.limit({ key })),
-          Option.getOrElse(() => allowAll),
-        ),
+      global: (key: string) => globalLimiter.limit({ key }).pipe(failOpen("global")),
+      auth: (key: string) => authLimiter.limit({ key }).pipe(failOpen("auth")),
       tooManyRequests,
     };
   }),
