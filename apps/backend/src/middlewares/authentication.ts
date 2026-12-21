@@ -48,6 +48,11 @@ export const crossSiteWriteMessage = "A write from another site cannot use the b
  * `Auth.Live`) and, per call, the request's RuntimeContext, which the
  * contract declares via `requires`. Both middlewares resolve the session
  * through it, so the cross-site check holds wherever a session is used.
+ *
+ * It never renews the session: a renewal has to reach the browser as a new
+ * cookie, and nothing here can carry one. The website's session read does
+ * it (apps/web/src/auth.functions.ts); renewing here would use up the
+ * day's turn.
  */
 const sessionUser = Effect.gen(function* () {
   const auth = yield* Auth;
@@ -55,7 +60,7 @@ const sessionUser = Effect.gen(function* () {
   return Effect.gen(function* () {
     const request = yield* HttpServerRequest;
     if (isCrossSiteWrite(request)) return yield* new Unauthorized({ message: crossSiteWriteMessage });
-    const session = yield* auth.getSession(new Headers(request.headers)).pipe(Effect.orDie);
+    const session = yield* auth.api.getSession({ headers: new Headers(request.headers), query: { disableRefresh: true } }).pipe(Effect.orDie);
 
     if (!session?.user) {
       return yield* new Unauthorized({

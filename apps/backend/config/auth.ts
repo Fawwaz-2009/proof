@@ -1,5 +1,6 @@
 import { BetterAuth } from "@alchemy.run/better-auth";
 import { CloudflareD1 } from "@alchemy.run/better-auth/CloudflareD1";
+import { ALCHEMY_DEV } from "alchemy/Phase";
 import { emailOTP } from "better-auth/plugins";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -34,6 +35,7 @@ export const otpFromAddress = (email: string): string | null => {
 export class Auth extends Context.Service<Auth>()("Auth", {
   make: Effect.gen(function* () {
     const mail = yield* Email;
+    const isDev = yield* Effect.orDie(ALCHEMY_DEV);
     const appName = yield* Config.String("APP_NAME").pipe(Config.withDefault("App"), Effect.orDie);
     const effectContext = yield* Effect.context<never>();
     const allowedHosts = (yield* allowedHostsConfig.pipe(Effect.orDie))
@@ -45,7 +47,15 @@ export class Auth extends Context.Service<Auth>()("Auth", {
       basePath: "/api/auth",
       baseURL: { allowedHosts, protocol: "auto" },
       trustedOrigins: [...allowedHosts.map((host) => `https://${host}`), "http://localhost:*", "http://127.0.0.1:*"],
-      advanced: { ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] } },
+      advanced: {
+        ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] },
+        // Every auth cookie is Secure on every deployed stage. Better Auth
+        // would decide by NODE_ENV, which a Worker doesn't set, and leave
+        // them open to plain http. Not `useSecureCookies`: it renames the
+        // cookies, which signs everyone out. Off under `alchemy dev`, because
+        // Safari refuses a Secure cookie on http://localhost.
+        defaultCookieAttributes: { secure: !isDev },
+      },
       rateLimit: {
         enabled: true,
         storage: "database",
