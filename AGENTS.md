@@ -265,6 +265,17 @@ per call), which is why `worker.ts` has
 satisfied at build, served for real per request. `CurrentUser` is provided
 per request by the middleware; views never require it directly.
 
+Every auth cookie is `Secure` on every deployed stage and never under
+`alchemy dev` (Safari refuses a Secure cookie on `http://localhost`):
+`config/auth.ts` says so through `defaultCookieAttributes`, because Better
+Auth's own guess reads `NODE_ENV`, which a Worker doesn't set. NEVER turn on
+`useSecureCookies`: it renames the cookies and signs everyone out. A Secure
+cookie needs https, so the website's entry (`apps/web/src/server.ts`)
+answers plain http with a 308 to https and sends HSTS. Better Auth renews a
+session, and its cookie, once a day, and only the website's session read
+(`apps/web/src/auth.functions.ts`) can pass that cookie to the browser: any
+other session read passes `disableRefresh`.
+
 Email recipients are NEVER fake. NEVER trigger an email send (or an auth
 flow that sends) against a live transport with a placeholder recipient
 (`test.local`, `example.com`, invented inboxes): bounces from fake

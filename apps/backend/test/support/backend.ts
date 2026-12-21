@@ -94,12 +94,14 @@ export const makeTestBackend = async (options: { readonly config?: Readonly<Reco
   const limits = new Map<string, number>();
 
   const auth = {
-    getSession: (headers: Headers) =>
-      Effect.sync(() => {
-        const token = /(?:^|;\s*)test-session=([^;]+)/.exec(headers.get("cookie") ?? "")?.[1];
-        const user = token === undefined ? undefined : sessions.get(token);
-        return user === undefined ? null : { user, session: { token } };
-      }),
+    api: {
+      getSession: ({ headers }: { readonly headers: Headers }) =>
+        Effect.sync(() => {
+          const token = /(?:^|;\s*)test-session=([^;]+)/.exec(headers.get("cookie") ?? "")?.[1];
+          const user = token === undefined ? undefined : sessions.get(token);
+          return user === undefined ? null : { user, session: { token } };
+        }),
+    },
   } as unknown as Context.Service.Shape<typeof Auth>;
 
   const files = {

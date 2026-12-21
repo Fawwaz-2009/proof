@@ -40,9 +40,9 @@ export class Unauthorized extends Schema.TaggedError<Unauthorized>()("Unauthoriz
 
 /**
  * The cookie Better Auth keeps the session in, as deployed stages set it
- * (no `__Secure-` prefix: the auth config derives the protocol per
- * request). The API docs name it; nothing reads it by this name: Better
- * Auth resolves the session from the request's own cookies.
+ * (Secure, but with no `__Secure-` prefix: see the auth config). The API
+ * docs name it; nothing reads it by this name: Better Auth resolves the
+ * session from the request's own cookies.
  */
 export const SessionCookieName = "better-auth.session_token";
 
