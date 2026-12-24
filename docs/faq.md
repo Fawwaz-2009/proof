@@ -103,6 +103,14 @@ private R2 bucket, the link signed for the one person allowed to see it.
 It is an exhibit: the shape every feature here takes, small enough to
 replace without guilt.
 
+**How do I name a new file, and when do I split one?**
+Name it with the word on the screen, and give each thing a person can do a
+file of its own, in a folder beside the thing: `notes.ts`, then
+`notes/pinnable.ts`. It's how Basecamp builds Fizzy, where each button on a
+card has its file. You and your agents then find code by reading the tree
+instead of searching it. Start with one file and split at the second ability.
+[file-tree.md](file-tree.md) has the rules and one ability written out.
+
 **What is the view concept?**
 One place authorizes and applies business rules; a pure function then
 projects the domain row into a wire shape that arrives usable. The
