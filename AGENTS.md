@@ -9,6 +9,9 @@ new ones. Concept questions (what a proof is, why hashed ports, the view
 concept) live in `docs/faq.md`, and how files are named and split in
 `docs/file-tree.md`.
 
+Keep this file under 32 KB, with the rules first: Codex reads no further by
+default. What describes a single part of your app goes last, or in `docs/`.
+
 ## The loop: every issue ends in a PR
 
 An issue is done when a pull request exists, never when you say "done":
