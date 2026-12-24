@@ -338,6 +338,7 @@ apps/backend/config/  the infra room: D1/R2/bucket declarations + tags, stage sw
 apps/web/             the public site (routes, typed client, auth gate)
 apps/cli/             the CLI (effect/cli, typed client from the contract): bun run cli
 docs/faq.md           the decisions ledger, question-shaped
+docs/file-tree.md     how files are named and split, after Basecamp's Fizzy
 patches/              better-auth + kysely D1-introspection fixes (bun patchedDependencies)
 scripts/wt.ts         the worktree helper
 ```

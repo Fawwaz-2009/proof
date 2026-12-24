@@ -6,7 +6,11 @@ website that proxies
 `/api/*` to the backend over a service binding. The backend is the reference
 implementation of the app's architecture; copy its patterns, don't invent
 new ones. Concept questions (what a proof is, why hashed ports, the view
-concept) live in `docs/faq.md`.
+concept) live in `docs/faq.md`, and how files are named and split in
+`docs/file-tree.md`.
+
+Keep this file under 32 KB, with the rules first: Codex reads no further by
+default. What describes a single part of your app goes last, or in `docs/`.
 
 ## The loop: every issue ends in a PR
 
@@ -135,6 +139,30 @@ depends on alchemy types. `src/app.ts` composes the doors (the HttpApi,
 `/api/mcp`, the docs) with the middlewares and domain services they share,
 leaving only infrastructure for `worker.ts` to provide; the backend tests
 provide in-memory stand-ins for the same composition.
+
+### The file tree is the architecture
+
+The table says which folder. These say which file. Read `docs/file-tree.md`
+before you add a resource, or give one a second ability: it has the reasons,
+Basecamp's Fizzy as the model, and one ability written out in full.
+
+1. A thing is a file, under the word its screen has, never the table's or the
+   vendor's: `notes.ts`. Two things never share a word.
+2. What it can do is a folder beside it, one file per ability:
+   `notes/pinnable.ts`. The filter or the order that comes from an ability is
+   in that file too.
+3. The thing's own file opens with its abilities (`yield* makePinnable`), so
+   its first lines are the list of what it can do. It finds the row and
+   checks whose it is, then hands the row on.
+4. Actions are nouns you create or delete: `POST /notes/:id/pin`.
+5. State is never a flag. What can be undone is a row of its own
+   (`note_pins`); what can't is the time it happened (`revoked_at`).
+6. An event is written where it happens, in the ability's own method and in
+   the same D1 batch as the change. What reacts to it reads the event.
+7. What several things share is in `domain/concerns/`.
+8. Every layer and `test/` use the same word, and a nested resource gets a
+   nested folder: `contracts/notes/pins.ts`, `controllers/notes/pins.ts`.
+9. Don't split ahead: one file until there is a second ability.
 
 ## The service idiom
 
@@ -380,6 +408,9 @@ Files a new resource `x` touches (under `apps/backend` unless noted):
 | `src/tools/x.ts`, `src/tools/index.ts`                  | toolkit and handlers; add them to `AppToolkit`, `AppToolHandlers` |
 | `apps/cli/src/commands/x.ts`, `apps/cli/src/program.ts` | the command group; add it to `withSubcommands`                    |
 | `test/x.test.ts`, `apps/cli/test/x.test.ts`             | the tests below                                                   |
+
+An ability for a resource that is already there, such as pinning a note,
+gets files of its own in the same places; `docs/file-tree.md` lists them.
 
 Run `bun run db:generate <name>` before the first `bun run dev`: the dev
 deploy generates a migration itself when the schema is ahead of the
